@@ -1,0 +1,9 @@
+# Local build outputs
+build/
+public/
+*.deb
+
+# NEVER commit GPG private keys!
+*.key
+*.gpg
+apt-public.asc
