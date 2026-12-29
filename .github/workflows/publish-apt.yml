@@ -1,0 +1,183 @@
+name: Build & Publish APT Repository
+
+on:
+  schedule:
+    # Weekly rebuild every Monday at 03:00 UTC to pick up upstream releases
+    - cron: "0 3 * * 1"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/**"
+      - ".github/workflows/publish-apt.yml"
+  workflow_dispatch:
+    inputs:
+      keyd_ref:
+        description: "rvaiya/keyd tag or branch (empty = latest release)"
+        required: false
+        default: ""
+      kitty_ref:
+        description: "kovidgoyal/kitty release tag (empty = latest release)"
+        required: false
+        default: ""
+      l3fd_ref:
+        description: "lmr97/linux-3-finger-drag tag or branch (empty = latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-keyd:
+    name: Build keyd (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential dpkg-dev curl git
+
+      - name: Build keyd .deb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEYD_REF: ${{ inputs.keyd_ref }}
+        run: bash scripts/build-keyd.sh "${{ matrix.arch }}"
+
+      - name: Upload keyd .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-keyd-${{ matrix.arch }}
+          path: build/debs/keyd_*.deb
+          retention-days: 7
+
+  build-linux-3-finger-drag:
+    name: Build linux-3-finger-drag (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies & Rust toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config dpkg-dev curl git
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build linux-3-finger-drag .deb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          L3FD_REF: ${{ inputs.l3fd_ref }}
+        run: bash scripts/build-linux-3-finger-drag.sh "${{ matrix.arch }}"
+
+      - name: Upload linux-3-finger-drag .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-l3fd-${{ matrix.arch }}
+          path: build/debs/linux-3-finger-drag_*.deb
+          retention-days: 7
+
+  build-kitty:
+    name: Package kitty (amd64 & arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev curl xz-utils
+
+      - name: Build kitty .deb for amd64 and arm64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KITTY_REF: ${{ inputs.kitty_ref }}
+        run: |
+          bash scripts/build-kitty.sh amd64
+          bash scripts/build-kitty.sh arm64
+
+      - name: Upload kitty .debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-kitty
+          path: build/debs/kitty_*.deb
+          retention-days: 7
+
+  publish-apt-repo:
+    name: Generate APT repo & Deploy to GitHub Pages
+    needs:
+      - build-keyd
+      - build-linux-3-finger-drag
+      - build-kitty
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all built .deb packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: debs-*
+          merge-multiple: true
+          path: build/debs
+
+      - name: List collected packages
+        run: ls -lh build/debs
+
+      - name: Install APT repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg
+
+      - name: Setup GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build & sign APT repository
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+          APT_PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: bash scripts/build-repo.sh build/debs public
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
