@@ -1,0 +1,101 @@
+#!/bin/bash
+# Build privately on Debian 12 arm64. No make install, sudo or system packages.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+K=$(realpath "${L540X_KIT:-..}")
+D=$(dirname "$K")
+V=$D/dma-lab/vendor
+[[ $EUID == 1000 && $(uname -m) == aarch64 && ! -L bin && ! -L packages ]]
+(cd "$K"
+ sha256sum --quiet -c <<'INPUT'
+b1957a11a40ceee33c79f9a6f575283953c4d9d746d1c5e7a0ad2de8cd3415c8  panel/weston_10.0.1.orig.tar.gz
+20a06adbfbb29cdba8b2282feaa9bf026210392380e8edc0ff4b8714aec744ee  usr/bin/weston
+98c85af93168bdb6481aefdc2075352d8273106f9e1ffb44bb696af2edd2e7b9  usr/bin/wayland-scanner
+INPUT
+ python3 -I prepare.py --check-vendor
+ sha256sum --quiet -c out/checksums)
+sha256sum --quiet -c headers.lock
+mkdir -pm700 bin
+exec 8<bin
+flock -x 8
+B=$(mktemp -d "$PWD/bin/compile.XXXXXXXX")
+trap '[[ $B = "$PWD"/bin/compile.???????? && ! -L $B ]] && rm -rf -- "$B"' EXIT
+while read -r sum file; do dpkg-deb -x "$file" "$B/hd"; done <headers.lock
+tar --no-same-owner -xf "$K/panel/weston_10.0.1.orig.tar.gz" -C "$B"
+S=$B/weston-10.0.1
+L=$S/libweston
+G=$L/renderer-gl
+R=$L/backend-drm
+I=$B/hd/usr/include
+scan=$K/usr/bin/wayland-scanner
+xml=$K/usr/share/wayland-protocols
+dma=$xml/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml
+"$scan" server-header "$dma" "$B/linux-dmabuf-unstable-v1-server-protocol.h"
+"$scan" private-code "$dma" "$B/linux-dmabuf.c"
+"$scan" server-header "$xml/stable/presentation-time/presentation-time.xml" "$B/presentation-time-server-protocol.h"
+cat >"$B/config.h" <<'EOF'
+#define ENABLE_EGL 1
+#define WESTON_SHELL_CLIENT "weston-desktop-shell"
+#define BUILD_DRM_COMPOSITOR 1
+#define HAVE_SYSTEMD_LOGIN_209 1
+#define HAVE_SYSTEMD_LOGIN 1
+#define HAVE_DBUS 1
+#define MAJOR_IN_SYSMACROS 1
+EOF
+src=${L540X_RENDER_SRC:-../wsi/render-node.c}
+if [[ ! -f $src && -f render-node.c ]];then src=render-node.c;fi
+cp -- "$src" "$B/render-node.c"
+python3 -IB generate.py "$S" "$B" "$K/panel/paired" "$@"
+cc=(gcc -std=gnu11 -O2 -Wall -Wextra -Werror -D_FORTIFY_SOURCE=2 -fstack-protector-strong
+    -Wl,-z,relro,-z,now,-z,defs -I"$K/usr/include" -I"$K/usr/include/libdrm"
+    -I"$K/usr/include/libweston-10" -I"$K/usr/include/pixman-1" -I"$B" -I"$S" -I"$L"
+    -I"$G" -I. -I"$R" -I"$I" -I"$I/dbus-1.0" -I"$B/hd/usr/lib/aarch64-linux-gnu/dbus-1.0/include"
+    -ffile-prefix-map="$B"=seat -D_GNU_SOURCE -Wno-unused-parameter -Wno-missing-field-initializers
+    -Wno-unused-function -shared -fPIC)
+libs=(-L"$K/usr/lib/aarch64-linux-gnu" -L"$K/out/gfx" -Wl,-rpath-link,"$D" -Wl,-rpath-link,"$V"
+      -l:libweston-10.so.0 -l:libwayland-server.so.0 -l:libpixman-1.so.0 -lm)
+more=()
+prefix=login
+gl_libs=(-l:libGFX_hisi.so.0)
+if [[ ${1:-} == --vm ]];then
+    prefix=vm
+    cc+=(-DL540_VM)
+    more=("$L/launcher-direct.c")
+    gl_libs=(/usr/lib/aarch64-linux-gnu/libEGL.so.1 /usr/lib/aarch64-linux-gnu/libGLESv2.so.2)
+elif [[ $# != 0 ]];then exit 2;fi
+"${cc[@]}" "$B/login-gl.c" "$G"/{egl-glue,gl-shaders,gl-shader-config-color-transformation}.c \
+    "$B/linux-dmabuf.c" "$L/vertex-clipping.c" -o "$B/$prefix-gl.so" "${libs[@]}" "${gl_libs[@]}"
+"${cc[@]}" "$R"/{drm,fb,modes,kms,state-helpers,state-propose,libbacklight}.c \
+    "$B/linux-dmabuf.c" "$L"/{launcher-util,launcher-logind,dbus,libinput-device,libinput-seat}.c \
+    "${more[@]}" output.c -o "$B/$prefix-drm.so" "${libs[@]}" -ldl -l:libdrm.so.2 -l:libudev.so.1 \
+    -l:libinput.so.10 -l:libxkbcommon.so.0 -l:libsystemd.so.0 -l:libdbus-1.so.3
+if [[ $prefix == vm ]];then
+    mv -t bin "$B"/vm-{gl,drm}.so
+    readelf -d bin/vm-gl.so |grep NEEDED
+    if readelf -d bin/vm-gl.so |grep -q libGFX;then exit 1;fi
+    sha256sum bin/vm-{drm,gl}.so >bin/vm.sha256
+    exit 0
+fi
+"${cc[@]}" "$B/test-screen.c" -o "$B/offscreen.so" "${libs[@]}" -l:libGFX_hisi.so.0
+for spec in "$S/protocol/weston-desktop-shell.xml" "$xml/unstable/input-method/input-method-unstable-v1.xml";do
+    name=$(basename "$spec" .xml)
+    "$scan" server-header "$spec" "$B/$name-server-protocol.h"
+    "$scan" private-code "$spec" "$B/$name.c"
+done
+(cd "$K/desktop";echo '67d873d6672263221cb88e5a073b6a99773f6fee7bbae2508e9737704a942b4e  xfce-focus.c' | sha256sum --quiet -c)
+cp "$K/desktop/xfce-focus.c" "$B/"
+"${cc[@]}" -fvisibility=hidden -Wno-error=sign-compare "$S"/desktop-shell/{shell,input-panel,exposay}.c \
+    "$S"/shared/shell-utils.c "$B"/{weston-desktop-shell,input-method-unstable-v1}.c \
+    -L"$K/usr/lib/aarch64-linux-gnu/weston" -l:libexec_weston.so.0 -l:libweston-desktop-10.so.0 \
+    "${libs[@]}" -l:libsystemd.so.0 -o "$B/login-shell.so"
+"${cc[@]}" -DLAB_SEPARATE_SOCKET "$B/login-node.c" -o "$B/login-node.so" "${libs[@]}" \
+    -l:libdrm.so.2 -l:libsystemd.so.0
+for n in login-drm.so login-gl.so login-shell.so login-node.so offscreen.so;do
+    LD_LIBRARY_PATH="$K/out/gfx:$V:$D:$K/usr/lib/aarch64-linux-gnu:$K/usr/lib/aarch64-linux-gnu/weston" LD_PRELOAD=libffi.so.8 \
+        ldd -r "$B/$n" >"$B/$n.symbols" 2>&1
+    if grep -E 'not found|undefined symbol' "$B/$n.symbols";then exit 1;fi
+    mv -fT "$B/$n" "bin/$n"
+done
+sha256sum build generate.py headers.lock output.c offscreen.h lock.h drm-link.h bin/offscreen.so bin/login-{drm,gl,shell,node}.so >bin/display.sha256
+sha256sum --quiet -c bin/display.sha256

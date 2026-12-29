@@ -1,0 +1,81 @@
+#!/bin/bash
+# Single ARM64 binary package. Dpkg only installs enumerated files, no maintainer
+# scripts, no device permissions, source lists or display-manager actions.
+set -euo pipefail
+umask 022
+cd -- "$(dirname -- "$0")"
+L=$PWD
+K=$(realpath "${L540X_KIT:-..}")
+export L540X_KIT=$K
+name=l540x-wayland-session
+[[ $# == 2 && $EUID != 0 && $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(\+git[0-9]+)?$ ]]
+version=$1
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1798502400}
+[[ $SOURCE_DATE_EPOCH =~ ^[0-9]{10}$ ]]
+out=$(realpath -m "$2")
+mkdir -p "$out"
+[[ -O $out && ! -L $out ]]
+deb=$out/${name}_${version}_arm64.deb
+[[ ! -e $deb ]]
+desktop-file-validate l540x-wayland.desktop
+python3 -IB test-status
+python3 -IB prepare.py --check
+sha256sum --quiet -c bin/{display,runtime}.sha256 runtime.lock
+echo "c6871e362b98e71bd10dc517c6c1202a1fd6f465f3b96b7a91c2a1fab6a635ce  $K/usr/share/doc/weston/copyright"|sha256sum --quiet -c
+echo "03336c87de0f28fdf3d1ea238c4a402f93640ebce18e62aca0b219d1707efc05  $K/usr/share/doc/wayland-protocols/copyright" |sha256sum --quiet -c
+echo "736bf54141fa9808939ffff2691b817888ea53197484c2099e8d03b954b83e3b  $K/usr/share/doc/libwayland-bin/copyright" |sha256sum --quiet -c
+for so in bin/{login-drm,login-gl,login-shell,login-node,offscreen}.so;do
+    readelf -h "$so" | grep -q 'Machine:.*AArch64'
+    if readelf -d "$so" |grep -E 'RUNPATH|RPATH';then exit 2;fi
+done
+if strings bin/login-gl.so |grep -E 'VM-only|vm_copy_to_vkms';then exit 3;fi
+if nm -D bin/login-drm.so |grep -E 'sd_uid_get_display|launcher_direct|drmSetMaster';then exit 4;fi
+T=$(mktemp -d "$out/.deb.XXXXXXXX")
+trap '[[ $T == "$out"/.deb.???????? && ! -L $T ]] && rm -rf -- "$T"' EXIT
+root=$T/root
+prefix=$root/usr/lib/l540x-wayland
+doc=$root/usr/share/doc/$name
+conf=/etc/lightdm/lightdm-gtk-greeter.conf.d/99-z-l540x-wayland.conf
+install -Dm755 l540x-wayland "$root/usr/bin/l540x-wayland"
+install -Dm644 l540x-wayland.desktop "$root/usr/share/wayland-sessions/l540x-wayland.desktop"
+install -Dm644 99-z-l540x-wayland.conf "$root$conf"
+install -d -m755 "$root/DEBIAN" "$doc" "$prefix/bin"
+install -m755 launch status "$prefix"
+install -m644 server seat.py test.sh prepare.py build generate.py headers.lock runtime.lock output.c lock.h offscreen.h drm-link.h "$prefix"
+install -m644 bin/{login-drm,login-gl,login-shell,login-node,offscreen}.so bin/{display,runtime}.sha256 \
+    bin/{clients,base}.sh bin/{browser,xfce-panel,xfce-exit}.py "$prefix/bin"
+while read -r digest path;do
+    [[ $digest =~ ^[0-9a-f]{64}$ && $path == rt/usr/lib/aarch64-linux-gnu/* &&
+       $path != *..* && -f $path && ! -L $path ]]
+    mode=644
+    if [[ ${path##*/} == ld-linux-aarch64.so.1 ]];then mode=755;fi
+    install -Dm"$mode" "$path" "$prefix/$path"
+done <bin/runtime.sha256
+install -m644 "$K/usr/share/doc/weston/copyright" "$doc/copyright"
+install -m644 rt/usr/share/doc/libc6/copyright "$doc/copyright.glibc"
+install -m644 "$K/usr/share/doc/wayland-protocols/copyright" "$doc/copyright.wayland-protocols"
+install -m644 "$K/usr/share/doc/libwayland-bin/copyright" "$doc/copyright.wayland"
+install -m644 README.md firefox.md "$doc/"
+printf '%s\n' "$conf" >"$root/DEBIAN/conffiles"
+(cd "$prefix";sha256sum --quiet -c bin/{display,runtime}.sha256;python3 -IB prepare.py --check)
+(cd "$root";find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum >DEBIAN/md5sums)
+size=$(du -sk "$root/usr" | cut -f1)
+cat >"$root/DEBIAN/control" <<EOF
+Package: $name
+Architecture: arm64
+Version: $version
+Section: x11
+Priority: optional
+Installed-Size: $size
+Maintainer: L540x Wayland packaging <539762+sgzhan@users.noreply.github.com>
+Homepage: https://github.com/sgzhan/apt-repo/tree/main/packages/l540x-wayland
+Depends: libc6 (>= 2.36), bash, python3, python3-gi, bubblewrap, util-linux, libdrm2, libudev1, libsystemd0, libinput10, libdbus-1-3, dbus, systemd, libpam-systemd, lightdm, lightdm-gtk-greeter, xfce4-panel, xfdesktop4, xfwm4, thunar, fcitx5, xfconf, x11-utils
+Description: Separate Weston login for a provisioned L540x with Maleoon 910
+ Optional Wayland login via LightDM on the machine-specific Debian 12 kit.
+ Requires the pre-existing per-user graphics and applications kit (UID 1000).
+ Includes independent Weston modules and a private Firefox runtime.
+ No vendor binaries, system library replacements or post-install actions.
+EOF
+dpkg-deb --root-owner-group -Zxz -z4 -b "$root" "$deb"
+python3 -IB inspect-deb.py "$deb"
+sha256sum "$deb"

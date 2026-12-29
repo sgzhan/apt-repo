@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=L540x Wayland (Maleoon 910)
+Name[zh_CN]=L540x Wayland（硬件加速）
+Comment=Independent panel session for a provisioned L540x using Weston and Maleoon 910
+Comment[zh_CN]=已适配的 L540x 内屏会话，使用 Weston 与 Maleoon 910
+Exec=/usr/bin/l540x-wayland
+TryExec=/usr/bin/l540x-wayland
+X-LightDM-DesktopName=L540x
+X-LightDM-Session-Type=wayland

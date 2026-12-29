@@ -1,0 +1,29 @@
+#!/bin/bash
+# Extract only the privately mounted libraries from a signed Debian package.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+[[ $EUID != 0 && ! -L bin && ! -L rt && ! -L runtime.deb ]]
+sha256sum --quiet -c runtime.lock
+[[ $(dpkg-deb -f runtime.deb Architecture) == arm64 && $(dpkg-deb -f runtime.deb Package) == libc6 ]]
+if [[ ! -d rt ]];then
+    t=$(mktemp -d .libc.XXXXXXXX)
+    trap '[[ $t == .libc.???????? && ! -L $t ]] && rm -rf -- "$t"' EXIT
+    dpkg-deb -x runtime.deb "$t"
+    mv -nT "$t" rt
+fi
+mkdir -pm700 bin
+root=rt/usr/lib/aarch64-linux-gnu
+files=()
+for dso in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 \
+    libanl.so.1 libutil.so.1 libresolv.so.2 libnss_{compat,dns,files,hesiod}.so.2 \
+    libnsl.so.1 libBrokenLocale.so.1; do
+    [[ -f $root/$dso && ! -L $root/$dso ]]
+    files+=("$root/$dso")
+done
+[[ -d $root/gconv && ! -L $root/gconv && -z $(find "$root/gconv" -type l -print -quit) ]]
+find "$root/gconv" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >bin/runtime.sha256
+sha256sum "${files[@]}" >>bin/runtime.sha256
+sha256sum --quiet -c bin/runtime.sha256
+python3 -IB prepare.py
+python3 -IB prepare.py --check

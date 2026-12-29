@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+from pathlib import Path
+import runpy
+import re
+
+base = Path(__file__).resolve().parent
+parse = runpy.run_path(str(base/"status"))["analyze"]
+vm = (base/"vm.txt").read_text()
+result = parse(vm)
+assert result["source"] == "Virtual-1" and not result["confirmed"]
+assert result["rotating"] and result["crtc_matches"] == result["samples"] >= 4 and result["measured_90"]
+assert result["sampled_completions_per_s"] < 30 and result["drained"]
+assert not parse("L540 private target=1 bytes=12533760 pitch=17280")["confirmed"]
+# Explicit parser fixtures. No phone or laptop data generated here.
+markers = ("L540 LightDM seat guard ready\nL540 active login Xwayland bridge verified\n"
+           "GL renderer: Maleoon 910\nXW dedicated socket xsession ready\n"
+           + "egl=17280 dpu=8640 format=XR24 fbo=complete\n" * 2)
+fixture = markers + vm.replace("Virtual-1", "DP-1").replace("L540 VM-only", "fixture")
+assert parse(fixture)["confirmed"]
+for bad in (
+    fixture.replace("verified=1", "verified=0", 1), fixture.replace("stride=8640", "stride=8704", 1),
+    fixture.replace("inode=2", "inode=1"), fixture.replace("mismatched=0", "mismatched=1", 1),
+    fixture.split("L540 flip=4")[0],
+    fixture.replace("clock=317376", "clock=211584"), fixture.replace("repeat=0", "repeat=1"),
+    fixture.replace("GL renderer: Maleoon 910", "GL renderer: llvmpipe"),
+    fixture.replace("egl=17280", "egl=17408", 1), fixture.replace("L540 LightDM seat guard ready", ""), fixture.replace("pending=0", "pending=1"),
+    re.sub(r"(ns|us)=\d+", r"\g<1>=0", fixture),
+):
+    assert not parse(bad)["confirmed"], bad[:80]
+print("VM, offscreen and negative fixtures verified")

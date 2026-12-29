@@ -1,0 +1,159 @@
+#!/bin/bash
+# Intended for LightDM, never exec a user kit with elevated privileges.
+set -euo pipefail
+umask 077
+ulimit -c 0
+[[ $UID == 1000 && $EUID == "$UID" && $# == 1 &&
+   $HOME == /home/* && $HOME == "$(getent passwd 1000 | cut -d: -f6)" &&
+   -d $HOME && -O $HOME && ! -L $HOME ]] || exit 2
+L=$(dirname "$(realpath "$0")")
+D=$HOME/.local/opt/l540x-vulkan
+K=$D/wayland-lab
+S=$K/desktop
+V=$D/dma-lab/vendor
+case $1 in
+    --login) python3 -IB "$L/seat.py" ;;
+    --check|--offscreen) [[ ! -v DISPLAY && ! -v WAYLAND_DISPLAY ]] ;;
+    *) exit 2 ;;
+esac
+export L540X_KIT=$K
+cd "$L"
+for f in launch seat.py server test.sh status prepare.py bin/{display,runtime}.sha256 \
+         bin/{login-drm,login-gl,login-node,login-shell,offscreen}.so bin/{clients,base}.sh;do
+    [[ -s $f && -r $f && ! -L $f ]] || { echo "Session file missing: $f" >&2;exit 4; }
+done
+if [[ $1 == --check ]];then
+    python3 -IB -c 'import runpy; assert callable(runpy.run_path("seat.py")["check"])'
+    for f in launch server test.sh bin/{clients,base}.sh;do bash -n "$f";done
+fi
+sha256sum --quiet -c bin/display.sha256 bin/runtime.sha256
+python3 -IB prepare.py --check
+cd "$S"
+[[ -O . && ! -L $S && ! -L bin && ! -L cache && ! -L cache/zh ]]
+sha256sum --quiet -c source.sha256 bin/{manifest,xfce,xfce-node,xfce-shell,xfce-mesa}.sha256 \
+    cache/{icons,daily,zh,picker}.sha256
+source ./xdesk.sh
+verify_xdesk
+(cd "$K"
+ python3 -I prepare.py --check-vendor
+ sha256sum --quiet -c out/checksums apps/bin/client.sha256 bridge/bin/adapter.sha256
+ bash chromium/prepare-control --check
+ sha256sum --quiet -c <<'HASH'
+20a06adbfbb29cdba8b2282feaa9bf026210392380e8edc0ff4b8714aec744ee  usr/bin/weston
+115569a1b6a661835b219196a07d8f7f874ea56445fa7f5eaeba6bdda4430d4c  browser/usr/lib/firefox-esr/firefox-esr
+08dea727511ad81d88cc92efba4b57b03759b2f221e77d00d11993da2c66d918  browser/usr/lib/firefox-esr/libxul.so
+HASH
+)
+(cd "$K/video";python3 -I prepare.py --check-only)
+(cd "$K/player";bash prepare --check)
+[[ -x /usr/bin/fcitx5 && -f /usr/share/fcitx5/addon/pinyin.conf ]]
+source "$L/bin/base.sh"
+if [[ $1 == --check ]];then echo 'L540x desktop and modules verified';exit 0;fi
+xfce=1 xdesk=0 daily=1 zh=1 video=1 tone_test=0 playback_test=0 STUDIO_AUDIO=0
+declare -A active
+source ./supervisor.sh
+source ./watch.sh
+if [[ $1 == --offscreen ]];then
+    kind=verify mode=verify exercise=xfcedaily
+    reports=$HOME/.local/state/l540x-wayland/test
+    parent=/dev/shm
+else
+    kind=web mode=window exercise=web
+    reports=$HOME/.local/state/l540x-wayland/login
+    parent=$XDG_RUNTIME_DIR
+fi
+mkdir -pm700 "$reports"
+[[ -O $reports && ! -L $reports && $(stat -c %a "$reports") == 700 ]]
+R=$(mktemp -d "$reports/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+echo "Report $R"
+if [[ $kind == verify ]];then
+    data=$R/files
+    mkdir -pm700 "$R/view" "$data"/{Documents,Downloads}
+    touch "$R/view/xfcedaily" "$data/Documents/test.txt"
+else
+    data=$S/workspace
+    for dir in "$data" "$data"/{Documents,Downloads};do
+        [[ ! -L $dir ]]
+        [[ -d $dir ]] || mkdir -m700 "$dir"
+        [[ -O $dir && $(stat -c %a "$dir") == 700 ]]
+    done
+    exec 7<"$data"
+    flock -n 7 || exit 3
+    if [[ ! -c /dev/vcodec_vdec || ! -r /dev/vcodec_vdec || ! -w /dev/vcodec_vdec ]];then video=0;fi
+fi
+"$K/chromium/bin/control" network >"$R/network.bpf"
+runtime=$(mktemp -d "$parent/l540x-seat.XXXXXXXX")
+cleanup() {
+    local status=$? p
+    trap - EXIT HUP INT TERM
+    set +e
+    for p in $(jobs -pr);do kill -TERM "$p" 2>/dev/null;done
+    for i in {1..40};do [[ -n $(jobs -pr) ]] || break;sleep .05;done
+    for p in $(jobs -pr);do kill -KILL "$p" 2>/dev/null;done
+    wait
+    rm -f -- "$runtime"/{studio,studio.lock,launch,xsession,xsession.lock,xfce-ready,raise}
+    rm -f -- "$runtime"/xf-app-[fetqcgv]{,.lock}
+    rmdir -- "$runtime"
+    printf 'exit=%d\n' "$status" >>"$R/state"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 143' HUP TERM INT
+mkfifo -m600 "$runtime"/{launch,raise}
+exec 8<>"$runtime/launch"
+outer=()
+if [[ $kind == verify ]];then
+    outer=("${base[@]}" --unshare-net --ro-bind "$L/bin/offscreen.so" /kit/offscreen.so)
+else
+    # Only the trusted compositor can request logind-managed seat devices.
+    # Keep its real pid/cgroup and udev netlink, with all Linux capabilities dropped.
+    for f in "${base[@]}";do
+        case "$f" in --unshare-pid|--unshare-cgroup-try) continue ;;esac
+        outer+=("$f")
+    done
+    outer+=(--symlink ../run /var/run --ro-bind /sys /sys --ro-bind /run/systemd /run/systemd --ro-bind /run/udev /run/udev
+        --ro-bind /run/dbus/system_bus_socket /run/dbus/system_bus_socket --ro-bind /etc/machine-id /etc/machine-id
+        --dev-bind /dev/dri/card0 /dev/dri/card0 --ro-bind /dev/input /dev/input
+        --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/dbus/system_bus_socket
+        --ro-bind "$L/bin/login-drm.so" /kit/login-drm.so --setenv XDG_SEAT seat0
+        --setenv XDG_SEAT_PATH "$XDG_SEAT_PATH" --setenv XDG_SESSION_ID "$XDG_SESSION_ID" --setenv XDG_VTNR "$XDG_VTNR")
+fi
+"${outer[@]}" --ro-bind /usr /usr --ro-bind "$L/bin/login-gl.so" /kit/login-gl.so \
+  --ro-bind "$K/usr" /kit/usr --bind "$runtime" /work/runtime \
+  --ro-bind "$L/bin/login-node.so" /kit/xfce-node.so --ro-bind "$L/bin/login-shell.so" /kit/xfce-shell.so \
+  --ro-bind "$L/server" /kit/server -- bash /kit/server "$1" \
+  7>&- 8>&- 9<"$R/network.bpf" </dev/null >"$R/server.log" 2>&1 &
+server=$!
+for i in {1..240};do
+    [[ ! -S $runtime/studio || ! -S $runtime/xsession ]] || break
+    kill -0 "$server" 2>/dev/null || break
+    sleep .05
+done
+if [[ ! -S $runtime/studio || ! -S $runtime/xsession ]];then
+    if [[ $kind == verify ]];then tail -15 "$R/server.log" >&2;fi
+    exit 5
+fi
+echo compositor_ready >>"$R/state"
+source "$L/bin/clients.sh"
+start_xfce
+echo XPresent_ready >>"$R/state"
+if [[ $kind == verify ]];then
+    source "$L/test.sh"
+    exit 0
+fi
+# No unbounded black screen on a failed modeset. When a flip is
+# missing or CRTC identity is wrong, return control to LightDM.
+for i in {1..160};do
+    if grep -q 'L540 flip=.* verified=1 ' "$R/server.log" &&
+       grep -q 'L540 LightDM seat guard ready' "$R/server.log";then break;fi
+    kill -0 "$server" "$xsession_pid" 2>/dev/null || exit 7
+    sleep .05
+done
+if (( i > 160 ));then echo no_confirmed_flip >>"$R/state";exit 8;fi
+echo panel_ready >>"$R/state"
+while kill -0 "$server" 2>/dev/null;do
+    kill -0 "$xsession_pid" 2>/dev/null || exit 6
+    for name in "${!active[@]}";do reap_desktop_app "$name";done
+    if next_action .35;then open_app "$action";fi
+done
+wait "$server"

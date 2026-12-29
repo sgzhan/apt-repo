@@ -1,0 +1,84 @@
+#!/usr/bin/python3 -I
+"""Opt-in 120 s Firefox + Qt + GTK regression for the installed session."""
+import os
+import pwd
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+account = pwd.getpwuid(os.getuid())
+home = Path(account.pw_dir)
+kit = home / ".local/opt/l540x-vulkan/wayland-lab"
+source = Path("/usr/lib/l540x-wayland")
+env = dict(PATH="/usr/bin:/bin", HOME=str(home), LANG="C.UTF-8", USER=account.pw_name)
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, env=env, timeout=30).strip()
+
+
+def edit(src, dst, before, after):
+    data = src.read_text(encoding="utf-8")
+    if data.count(before) != 1 or src.is_symlink() or dst.is_symlink():
+        raise SystemExit(f"Unexpected session input: {src.name}")
+    dst.write_text(data.replace(before, after), encoding="utf-8")
+
+
+# These commands run inside the existing offscreen harness. The launcher
+# still checks its payload, desktop, runtime and original HTML manifests.
+loop = r'''
+old_frames=0 old_imports=0
+for round in {1..24};do
+    sleep 5
+    kill -0 "$server" "$xsession_pid" "${active[@]}"
+    if [[ $(loginctl show-seat seat0 -p ActiveSession --value) != "$before" ||
+          $(cat /sys/class/power_supply/Mains/online) != 1 ]];then
+        echo 'Stopped on seat or power change' >&2
+        exit 32
+    fi
+    if (( round % 4 == 0 ));then
+        frames=$(awk '/^LAB frame [0-9]+$/ { n=$3 } END { print n+0 }' "$R/server.log")
+        imports=$(grep -c 'imported size 1024 x 1024 format 34325241 planes 1' "$R/firefox.log")
+        printf 'elapsed=%ds last_frame=%d webgl_imports=%d\n' "$((round*5))" "$frames" "$imports"
+        (( frames > old_frames && imports > old_imports )) || exit 33
+        old_frames=$frames old_imports=$imports
+    fi
+done
+'''
+
+
+def test():
+    if os.geteuid() != 1000 or os.getuid() != 1000 or Path.home() != home or sys.argv[1:]:
+        raise SystemExit("Run as the provisioned UID 1000, without arguments")
+    os.umask(0o077)
+    if command("dpkg", "--verify", "l540x-wayland-session"):
+        raise SystemExit("Installed package differs")
+    command("l540x-wayland", "--check")
+    before = command("loginctl", "show-seat", "seat0", "-p", "ActiveSession", "--value")
+    if not before or command("loginctl", "show-session", before, "-p", "Type", "--value") != "x11":
+        raise SystemExit("Start from the spare X11 session or its greeter")
+    if Path("/sys/class/power_supply/Mains/online").read_text().strip() != "1":
+        raise SystemExit("Connect AC first")
+    env["before"] = before
+    with tempfile.TemporaryDirectory(dir=kit.parent, prefix="verify-") as temp:
+        d = Path(temp) / "copy"
+        shutil.copytree(source, d, symlinks=True)
+        edit(kit / "desktop/cache/welcome.html", d / "long.html", "length=30000;", "length=160000;")
+        binding = 'extra+=(--ro-bind "$S/cache/$page.html" /kit/scene.html)'
+        edit(d / "bin/clients.sh", d / "soak-clients.sh", binding,
+             'if [[ $app == firefox && $kind == verify && $page == welcome ]];then '
+             'extra+=(--ro-bind "$L/long.html" /kit/scene.html);else ' + binding + ';fi')
+        edit(d / "launch", d / "soak-launch", 'source "$L/bin/clients.sh"',
+             '[[ $1 == --offscreen ]] || exit 43\nsource "$L/soak-clients.sh"')
+        marker = "# Use the actual panel->supervisor->shell logout path."
+        edit(d / "test.sh", d / "test.sh", marker, loop + marker)
+        for script in ("test.sh", "soak-clients.sh", "soak-launch"):
+            command("bash", "-n", str(d / script))
+        return subprocess.call(["nice", "-n", "12", "timeout", "-k", "6s", "180s",
+                                "bash", str(d / "soak-launch"), "--offscreen"], cwd=d, env=env)
+
+
+if __name__ == "__main__":
+    sys.exit(test())

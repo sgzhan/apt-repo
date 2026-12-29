@@ -2,6 +2,8 @@
 build/
 public/
 *.deb
+# One checked ARM64 release, separate from generated build outputs.
+!packages/l540x-wayland/pool/l540x-wayland-session_*_arm64.deb
 
 # NEVER commit GPG private keys!
 *.key

@@ -35,6 +35,10 @@ for deb in "${DEB_FILES[@]}"; do
     cp -v "${deb}" "${SITE_DIR}/pool/${COMPONENT}/"
 done
 
+# Stage only the approved ARM64 payload. No signing environment in the child.
+env -i PATH=/usr/bin:/bin LANG=C.UTF-8 L540X_SOURCE_CACHE="${L540X_SOURCE_CACHE:-}" \
+    python3 -IB "$(dirname "$0")/stage-l540x-wayland.py" "$SITE_DIR" "$COMPONENT"
+
 # Generate Packages and Packages.gz for each architecture
 pushd "${SITE_DIR}" > /dev/null
 
@@ -44,6 +48,12 @@ for arch in "${ARCHS[@]}"; do
 
     echo "==> Indexing ${arch} packages"
     dpkg-scanpackages --arch "${arch}" --multiversion "pool/${COMPONENT}" > "${bin_dir}/Packages"
+    if [[ "$arch" == arm64 ]]; then
+        [[ $(grep -cx 'Package: l540x-wayland-session' "${bin_dir}/Packages") == 1 ]]
+    elif grep -qx 'Package: l540x-wayland-session' "${bin_dir}/Packages"; then
+        echo "ARM64-only package leaked into $arch index" >&2
+        exit 1
+    fi
     gzip -k -9 -f "${bin_dir}/Packages"
 
     cat > "${bin_dir}/Release" <<EOF
@@ -152,6 +162,7 @@ sudo apt install keyd kitty linux-3-finger-drag</code></pre>
     <li><code>keyd</code> — Linux 内核级键盘重映射守护进程（<a href="https://github.com/rvaiya/keyd">rvaiya/keyd</a>）</li>
     <li><code>kitty</code> — GPU 加速终端模拟器（<a href="https://github.com/kovidgoyal/kitty">kovidgoyal/kitty</a>）</li>
     <li><code>linux-3-finger-drag</code> — 类 macOS 触控板三指拖拽守护进程（<a href="https://github.com/lmr97/linux-3-finger-drag">lmr97/linux-3-finger-drag</a>）</li>
+    <li><code>l540x-wayland-session</code> — 华为擎云 L540x 的独立 Wayland 会话，仅限已适配的 Debian 12 ARM64 设备。<a href="https://github.com/${REPO_SLUG}/tree/main/packages/l540x-wayland">安装条件与源码</a></li>
   </ul>
 
   <h2>仓库文件</h2>

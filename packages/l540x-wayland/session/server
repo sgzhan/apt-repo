@@ -1,0 +1,63 @@
+#!/bin/bash
+# Inside bwrap, no inherited X11 server, desktop bus or virtual terminal fd.
+set -euo pipefail
+umask 077
+[[ $PWD == /work && $HOME == /work && $EUID == 1000 && -c /dev/hvgr0 &&
+   -c /dev/dri/renderD128 && -p /work/runtime/raise && ! -e /dev/vcodec_vdec &&
+   ! -v DISPLAY && ! -v XAUTHORITY && ! -e /tmp/.X11-unix && ! -e /run/user ]]
+grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+grep -q '^CapEff:[[:space:]]*0*$' /proc/self/status
+grep -q '^Seccomp:[[:space:]]*2$' /proc/self/status
+export XDG_RUNTIME_DIR=/work/runtime XDG_CACHE_HOME=/work/cache WAYLAND_DISPLAY=studio
+export XDG_SESSION_TYPE=wayland XDG_CONFIG_HOME=/work/config
+export P=/kit/usr/lib/aarch64-linux-gnu V=$D/dma-lab/vendor
+mkdir -m700 cache config
+cat >weston.ini <<EOF
+[core]
+xwayland=false
+idle-time=0
+repaint-window=8
+gbm-format=xrgb8888
+pageflip-timeout=3000
+[shell]
+client=$P/weston-desktop-shell
+background-color=0xff14334d
+background-image=
+panel-position=none
+locking=false
+animation=none
+startup-animation=none
+focus-animation=none
+binding-modifier=alt
+[input-method]
+path=$P/weston-keyboard
+EOF
+case "$1" in
+    --offscreen)
+        [[ ! -e /dev/dri/card0 && ! -e /dev/input && ! -e /run/dbus/system_bus_socket &&
+           $(wc -l </proc/net/route) -eq 1 && ! -e /kit/login-drm.so ]]
+        backend=headless-backend.so
+        module=/kit/offscreen.so
+        args=(--use-gl --width=2160 --height=1440 --modules=/kit/out/seat.so,/kit/xfce-node.so)
+        ;;
+    --login)
+        [[ -c /dev/dri/card0 && -S /run/dbus/system_bus_socket && -d /dev/input &&
+           ! -e /kit/offscreen.so && $XDG_SEAT == seat0 && $XDG_VTNR =~ ^[1-9][0-9]?$ ]]
+        backend=drm-backend.so
+        module=/kit/login-drm.so
+        args=(--drm-device=card0 --seat=seat0 --tty="$XDG_VTNR" --modules=/kit/xfce-node.so)
+        cat >>weston.ini <<'EOF'
+[output]
+name=DP-1
+mode=2160x1440@90
+scale=1
+EOF
+        ;;
+    *) exit 2 ;;
+esac
+export WESTON_DATA_DIR=/kit/usr/share/weston
+export WESTON_MODULE_MAP="$backend=$module;gl-renderer.so=/kit/login-gl.so;desktop-shell.so=/kit/xfce-shell.so"
+export LAB_XW_DEVICE=1 LAB_PRIME=1 STUDIO_GL=1 LAB_DESKTOP=1 LAB_LINEAR=1
+export LD_PRELOAD=libffi.so.8:/kit/out/head.so LD_LIBRARY_PATH="/kit/out/gfx:$V:$D:$P:$P/weston"
+exec /kit/usr/bin/weston --backend="$backend" --shell=desktop-shell.so --config=/work/weston.ini \
+    --socket=studio --idle-time=0 "${args[@]}"

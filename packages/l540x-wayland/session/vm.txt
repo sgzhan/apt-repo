@@ -1,0 +1,28 @@
+VM_BEGIN
+6.12.0-l540x-lab2 aarch64
+CLIENT_LIVE
+WESTON_RC=0
+[00:00:02.296] L540 output=Virtual-1 crtc=38 mode=2160x1440 clock=317376 totals=2320x1520 atomic=1
+[00:00:02.299] L540 target=0 fb=47 stride=8640 bytes=12443648 inode=1
+[00:00:02.300] L540 target=1 fb=48 stride=8640 bytes=12443648 inode=2
+               2160x1440@90.0, current, 317.4 MHz
+[00:00:04.868] L540 VM-only CPU staging slot=0 sample=a59f1585
+[00:00:04.886] L540 flip=1 seq=0 us=0 fb=47 current=47 verified=1 delta_seq=0 delta_us=0
+[00:00:04.886] L540 scan=1 seq=1 ns=4880589776 ok=1 repeat=0 mismatched=0
+[00:00:06.369] L540 VM-only CPU staging slot=1 sample=5b4ce5e7
+[00:00:06.376] L540 flip=2 seq=135 us=6374652 fb=48 current=48 verified=1 delta_seq=0 delta_us=0
+[00:00:06.376] L540 scan=2 seq=135 ns=6374652554 ok=1 repeat=0 mismatched=0
+[00:00:06.879] L540 VM-only CPU staging slot=0 sample=a41ed9f6
+[00:00:06.886] L540 flip=3 seq=181 us=6885763 fb=47 current=47 verified=1 delta_seq=46 delta_us=511111
+[00:00:06.886] L540 scan=3 seq=181 ns=6885763660 ok=1 repeat=0 mismatched=0
+[00:00:07.397] L540 VM-only CPU staging slot=1 sample=28300f15
+[00:00:07.409] L540 flip=4 seq=228 us=7407985 fb=48 current=48 verified=1 delta_seq=47 delta_us=522222
+[00:00:07.409] L540 scan=4 seq=228 ns=7407985877 ok=1 repeat=0 mismatched=0
+[00:00:07.933] L540 VM-only CPU staging slot=0 sample=a7e31a8d
+[00:00:07.942] L540 flip=5 seq=276 us=7941319 fb=47 current=47 verified=1 delta_seq=48 delta_us=533334
+[00:00:07.942] L540 scan=5 seq=276 ns=7941319205 ok=1 repeat=0 mismatched=0
+[00:00:07.948] L540 targets released
+[00:00:07.959] L540 end renders=5 flips=5
+[00:00:07.960] L540 feedback repeat=0 mismatched=0
+[00:00:07.970] L540 drain pending=0
+VM_END

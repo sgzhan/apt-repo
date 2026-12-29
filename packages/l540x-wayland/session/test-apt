@@ -1,0 +1,160 @@
+#!/bin/bash
+# No superuser. Simulate with APT, test extraction/upgrade/removal with a
+# dedicated dpkg root, and resolve the chooser in a temporary mount namespace.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+[[ $EUID == 1000 && $# == 1 && $(dpkg --print-architecture) == arm64 ]]
+S=$(dirname "$(realpath "$0")")
+new=$(realpath "$1")
+name=l540x-wayland-session
+[[ $(dpkg-deb -f "$new" Package) == "$name" && $(dpkg-deb -f "$new" Architecture) == arm64 ]]
+v=$(dpkg-deb -f "$new" Version)
+[[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(\+git[0-9]+)?$ ]]
+previous_input=${L540X_PREVIOUS:-}
+if [[ -n $previous_input ]];then previous_input=$(realpath "$previous_input");fi
+T=$(mktemp -d /tmp/l540pkg.XXXXXXXX)
+export GNUPGHOME=$T/key
+trap 'gpgconf --homedir "$GNUPGHOME" --kill gpg-agent 2>/dev/null || :; [[ $T == /tmp/l540pkg.???????? && ! -L $T ]] && rm -rf -- "$T"' EXIT
+cd "$T"
+root=$T/root
+db=$root/var/lib/dpkg
+mkdir -p key repo/pool "$db"/{triggers,info,updates,parts} cache/archives/partial lists/partial empty
+touch "$db/available"
+dpkg-deb -R "$new" prev
+if find prev/DEBIAN -mindepth 1 ! -name control ! -name md5sums ! -name conffiles |grep .;then exit 4;fi
+[[ -z $(find prev -type l -print -quit) ]]
+if [[ -n $previous_input ]];then
+    # Optional, locally retained, known 1.0.2. Never fetch or publish this input.
+    echo "e307a7ffba0526ec38010b34ca7bdca1ee3ce360f3df39aaa367f067c0d54c8f  $previous_input" | sha256sum --quiet -c
+    cp -- "$previous_input" previous.deb
+    old=1.0.2
+else
+    old=$v~previous1
+    sed -i "s/^Version:.*/Version: $old/" prev/DEBIAN/control
+    dpkg-deb --root-owner-group -Zxz -z2 -b prev previous.deb >/dev/null
+fi
+dpkg --compare-versions "$old" lt "$v"
+# Populate only the declared dependency records, without dpkg triggers or
+# maintainer scripts of any installed package.
+for dep in $(dpkg-deb -f "$new" Depends | tr ',' '\n'|awk '{print $1}');do
+    [[ $dep =~ ^[a-z0-9.-]+$ ]]
+    dpkg-query -W -f='Package: ${Package}\nStatus: ${Status}\nArchitecture: ${Architecture}\nVersion: ${Version}\nMaintainer: Test <fixture@localhost>\nDescription: isolated dependency record\n\n' "$dep"
+    :>"$db/info/$dep.list"
+done >"$db/status"
+dp=(dpkg --root="$root" --force-not-root --no-triggers --log="$T/dpkg.log")
+"${dp[@]}" -i ./previous.deb >dpkg.out
+cp "$new" "repo/pool/${name}_${v}_arm64.deb"
+# Publish an unrelated, empty package only in this temporary signed archive.
+# Its index record must be visible, but APT must decline it as a candidate.
+other=l540x-apt-fixture
+mkdir -p other/DEBIAN
+chmod 755 other/DEBIAN
+cat >other/DEBIAN/control <<EOF
+Package: $other
+Version: 1
+Architecture: arm64
+Maintainer: Test <fixture@localhost>
+Description: isolated policy fixture
+EOF
+dpkg-deb --root-owner-group -b other "repo/pool/${other}_1_arm64.deb" >/dev/null
+gpg --quiet --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Disposable L540x test <test@localhost>' ed25519 sign 1d
+gpg --batch --export >public.gpg
+suite=stable
+component=main
+dist=dists/$suite
+index=$dist/$component/binary-arm64
+(cd repo
+ mkdir -p "$index"
+ apt-ftparchive packages pool >"$index/Packages"
+ gzip -nc "$index/Packages" >"$index/Packages.gz"
+ apt-ftparchive -o APT::FTPArchive::Release::Origin=sgzhan -o APT::FTPArchive::Release::Label=sgzhan/apt-repo -o APT::FTPArchive::Release::Suite="$suite" -o APT::FTPArchive::Release::Codename="$suite" \
+   -o APT::FTPArchive::Release::Components="$component" -o APT::FTPArchive::Release::Architectures=arm64 \
+   release "$dist" >Release
+ mv Release "$dist/"
+ gpg --batch -o "$dist/InRelease" --clearsign "$dist/Release")
+# Use the actual Deb822 and pin examples. The file method has no hostname.
+sed -e "s|^URIs: https://sgzhan.github.io/apt-repo$|URIs: file:$T/repo|" \
+    -e "s|^Signed-By: /etc/apt/keyrings/l540x-wayland.gpg$|Signed-By: $T/public.gpg|" \
+    "$S/l540x-wayland.sources.example" >test.sources
+[[ $(grep '^URIs:' test.sources) == "URIs: file:$T/repo" &&
+   $(grep '^Signed-By:' test.sources) == "Signed-By: $T/public.gpg" ]]
+cp "$S/l540x-wayland.pref.example" test.pref
+cat >test.conf <<EOF
+Dir::Etc::parts "$T/empty";
+Dir::Etc::main "/dev/null";
+Dir::Etc::sourcelist "$T/test.sources";
+Dir::Etc::sourceparts "$T/empty";
+Dir::Etc::preferences "$T/test.pref";
+Dir::Etc::preferencesparts "$T/empty";
+Dir::State "$T";
+Dir::State::Lists "$T/lists";
+Dir::State::status "$db/status";
+Dir::Cache "$T/cache";
+Dir::Log "$T";
+Acquire::Languages "none";
+APT::Architecture "arm64";
+EOF
+export APT_CONFIG=$T/test.conf
+apt-get -o APT::Update::Error-Mode=any update >update.log
+apt-cache policy "$name" >allowed
+apt-cache policy "$other" >blocked
+grep -Fq "Candidate: $v" allowed
+awk -v v="$v" '$1 == v && $2 == 600 { hit=1 } END {exit !hit}' allowed
+grep -Fq 'Candidate: (none)' blocked
+grep -Eq '^[[:space:]]+1 +-1$' blocked
+if apt-get -s install "$other" >decoy.log 2>&1;then exit 8;fi
+echo "Deb822 policy passed. Session priority 600, unrelated fixture blocked at -1."
+apt-get -s upgrade >plan
+grep "^Inst $name " plan
+[[ $(grep -c '^Inst ' plan) == 1 && $(grep -c '^Remv ' plan || :) == 0 ]]
+apt-get download "$name=$v" >download.log
+cmp "$new" "${name}_${v}_arm64.deb"
+"${dp[@]}" -i "./${name}_${v}_arm64.deb" >>dpkg.out
+[[ $(dpkg-query --admindir="$db" -W -f='${Version}' "$name") == "$v" ]]
+"$root/usr/lib/l540x-wayland/launch" --check
+# Exercise the installed login branch with no session ID or local seat.
+# An absent script and a declined request must never be conflated.
+if env -i PATH=/usr/bin:/bin HOME="$HOME" "$root/usr/lib/l540x-wayland/launch" --login >deny.log 2>&1;then exit 5;fi
+grep -Fx 'L540x session refused: requires a local Wayland login' deny.log
+# Exercise the installed public entry with an empty environment.
+bwrap --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/bin /bin \
+      --dir "$HOME" --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+      --ro-bind "$root/usr/lib/l540x-wayland" /usr/lib/l540x-wayland \
+      --ro-bind "$root/usr/bin/l540x-wayland" /usr/bin/l540x-wayland --dev /dev \
+      --proc /proc --unshare-net --unshare-pid --die-with-parent --cap-drop ALL \
+      --clearenv --setenv HOME "$HOME" --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \
+      -- /usr/bin/l540x-wayland --status >cli-status.log 2>&1 || :
+grep -Fq '还没有 Wayland 登录记录' cli-status.log
+if [[ ${GPU_TEST:-0} == 1 ]];then
+    timeout -k 5s 152s "$root/usr/lib/l540x-wayland/launch" --offscreen
+fi
+mkdir -p "$T/lightdm/lightdm-gtk-greeter.conf.d"
+cp -L /etc/lightdm/lightdm-gtk-greeter.conf.d/*.conf "$T/lightdm/lightdm-gtk-greeter.conf.d/"
+for conf in lightdm.conf lightdm-gtk-greeter.conf;do
+    [[ ! -r /etc/lightdm/$conf ]] || cp -L /etc/lightdm/$conf "$T/lightdm/"
+done
+cp -L "$root"/etc/lightdm/lightdm-gtk-greeter.conf.d/*.conf "$T/lightdm/lightdm-gtk-greeter.conf.d/"
+bwrap --unshare-all --new-session --die-with-parent --cap-drop ALL \
+    --ro-bind /usr/lib /usr/lib --ro-bind /usr/bin/python3 /usr/bin/python3 \
+    --ro-bind /usr/share/xsessions /usr/share/xsessions --ro-bind-try /usr/share/lightdm /usr/share/lightdm \
+    --symlink usr/lib /lib --symlink usr/bin /bin --dev /dev --proc /proc \
+    --ro-bind "$T/lightdm" /etc/lightdm --ro-bind-try /etc/xdg/lightdm /etc/xdg/lightdm \
+    --ro-bind "$root/usr/share/wayland-sessions" /usr/share/wayland-sessions \
+    --ro-bind "$root/usr/bin/l540x-wayland" /usr/bin/l540x-wayland \
+    --ro-bind "$S/check-chooser.py" /test.py --clearenv --setenv LANG C.UTF-8 --setenv PATH /usr/bin:/bin \
+    -- python3 -IB /test.py
+"${dp[@]}" -i ./previous.deb >>dpkg.out
+[[ $(dpkg-query --admindir="$db" -W -f='${Version}' "$name") == "$old" ]]
+"${dp[@]}" --purge "$name" >>dpkg.out
+[[ ! -e "$root/usr/bin/l540x-wayland" && ! -e "$root/usr/lib/l540x-wayland" &&
+   ! -e "$root/usr/share/wayland-sessions/l540x-wayland.desktop" &&
+   ! -e "$root/etc/lightdm/lightdm-gtk-greeter.conf.d/99-z-l540x-wayland.conf" ]]
+# Never allow an old list to turn a bad-signature failure into a pass.
+mkdir -p "$T/rejected/partial"
+printf '\ninvalid release metadata\n' >"repo/$dist/Release"
+gpg --batch -o "$T/badsig" --clearsign "repo/$dist/Release"
+sed 's/invalid release metadata/broken release metadata/' "$T/badsig" >"repo/$dist/InRelease"
+if apt-get -o Dir::State::Lists="$T/rejected" -o APT::Update::Error-Mode=any update >reject.log 2>&1;then exit 9;fi
+grep -Fq BADSIG reject.log
+echo "Bad signature rejected. Signed APT discovery, download, isolated dpkg upgrade, rollback and purge passed"

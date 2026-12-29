@@ -1,0 +1,610 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd -- "$(dirname -- "$0")"
+S=$PWD
+K=$(realpath "${L540X_KIT:-..}")
+D=$(dirname "$K")
+V=$D/dma-lab/vendor
+X=$K/panel/delta/private-x/pkg/usr/bin/Xvfb
+[[ $EUID == 1000 && $# == 1 && ! -L reports && ! -L bin ]]
+# Only user-launch modes may reach the real display branch. Unknown modes
+# must not fall through to it when adding a new test.
+case $1 in
+    demo|desktop|web) kind=$1 ;;
+    verify|loop|cycle|session|preview|graphics|xfce|xfcedaily|fullcheck|scalecheck|tools|video|playback|combined|sound|hold|browsercheck|https|zhweb|ime) kind=verify ;;
+    *) echo "Unknown mode" >&2; exit 2 ;;
+esac
+if [[ $kind != verify ]];then python3 -IB check_host.py;fi
+sha256sum --quiet -c bin/manifest.sha256 cache/icons.sha256 cache/daily.sha256
+(cd "$K"
+ python3 -I prepare.py --check-vendor
+ sha256sum --quiet -c out/checksums apps/bin/client.sha256
+ bash chromium/prepare-control --check
+ sha256sum --quiet -c <<'HASH'
+15965f9329dc7677a57e4417df8e93ba8d60a243365855599996b16bcf900aa0  panel/delta/private-x/pkg/usr/bin/Xvfb
+0ec6d683698f013716f5d28c1609a59acbd3047456cf6f40eebfac88fb02d9b2  usr/lib/aarch64-linux-gnu/libweston-10/x11-backend.so
+20a06adbfbb29cdba8b2282feaa9bf026210392380e8edc0ff4b8714aec744ee  usr/bin/weston
+115569a1b6a661835b219196a07d8f7f874ea56445fa7f5eaeba6bdda4430d4c  browser/usr/lib/firefox-esr/firefox-esr
+08dea727511ad81d88cc92efba4b57b03759b2f221e77d00d11993da2c66d918  browser/usr/lib/firefox-esr/libxul.so
+HASH
+)
+full=0
+xdesk=0
+xfce=0
+video=0
+zh=0
+daily=0
+if [[ $1 == ime || $1 == zhweb || $1 == combined || $1 == graphics || $1 == preview ]];then zh=1;fi
+playback_test=0
+tone_test=0
+case $1 in
+    sound|hold) tone_test=1 ;&
+    playback|combined) playback_test=1 ;&
+    video) video=1 ;;
+    graphics|xfcedaily|zhweb) video=${STUDIO_TEST_VIDEO:-0};[[ $video == 0 || $video == 1 ]] ;;
+esac
+if [[ $1 == desktop || $1 == web ]];then
+    daily=1
+    zh=${STUDIO_ZH:-0}
+    [[ $zh == 0 || $zh == 1 ]]
+    video=${STUDIO_VIDEO:-0}
+    [[ $video == 0 || $video == 1 ]]
+    xdesk=${STUDIO_X11:-0}
+    [[ $xdesk == 0 || $xdesk == 1 ]]
+    xfce=${STUDIO_XFCE:-0}
+    [[ $xfce == 0 || $xfce == 1 ]]
+    full=${STUDIO_FULLSCREEN:-0}
+    [[ $full == 0 || $full == 1 ]]
+    (( !xfce || !xdesk )) || exit 2
+    for dir in workspace workspace/Documents workspace/Downloads;do
+        [[ ! -L $dir ]]
+        if [[ ! -e $dir ]];then mkdir -m700 "$dir";fi
+        [[ -O $dir && -d $dir && $(stat -c %a "$dir") == 700 ]]
+    done
+    exec 7<workspace
+    flock -n 7 || { echo 'A desktop is already running.' >&2;exit 3; }
+    echo "专用目录 $S/workspace"
+fi
+if [[ $1 == xfcedaily ]];then xfce=1;zh=1;fi
+if (( zh ));then
+    [[ -x /usr/bin/fcitx5 && -f /usr/share/fcitx5/addon/pinyin.conf && ! -L cache/zh ]]
+    sha256sum --quiet -c cache/zh.sha256
+fi
+if (( video ));then
+    [[ -c /dev/vcodec_vdec && -r /dev/vcodec_vdec && -w /dev/vcodec_vdec ]]
+    sha256sum --quiet -c cache/picker.sha256
+    (cd "$K/video";python3 -I prepare.py --check-only)
+    (cd "$K";sha256sum --quiet -c bridge/bin/adapter.sha256)
+    (cd "$K/player";bash prepare --check;if [[ $1 == video ]];then bash build-observer --check;fi)
+fi
+mkdir -pm700 reports
+R=$(mktemp -d "$S/reports/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+echo "Report ${R##*/}"
+"$K/chromium/bin/control" network >"$R/network.bpf"
+runtime=$(mktemp -d /dev/shm/l540x-studio.XXXXXXXX)
+mkfifo -m 600 "$runtime/launch"
+exec 8<>"$runtime/launch"
+cleanup() {
+    trap - EXIT HUP INT TERM
+    local p
+    for p in $(jobs -pr); do kill -TERM "$p" 2>/dev/null || :;done
+    wait || :
+    rm -f -- "$runtime"/{studio,studio.lock,launch,xsession,xsession.lock,xfce-ready,raise}
+    rm -f -- "$runtime"/xf-app-[fetqcgv]{,.lock}
+    if [[ -d $runtime/xdesk && ! -L $runtime/xdesk ]];then
+        rm -f -- "$runtime/xdesk/auth" "$runtime/xdesk/X71"
+        rmdir -- "$runtime/xdesk"
+    fi
+    rmdir -- "$runtime"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+base=(bwrap --unshare-user --unshare-ipc --unshare-pid --unshare-uts --unshare-cgroup-try
+      --new-session --die-with-parent --cap-drop ALL --seccomp 9 --symlink usr/lib /lib --symlink usr/bin /bin
+      --symlink usr/sbin /sbin --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm --tmpfs /var/lib/xkb)
+for dev in /dev/hvgr0 /dev/dri/renderD128;do
+    [[ -c $dev && -r $dev && -w $dev ]]
+    base+=(--dev-bind "$dev" "$dev")
+done
+for f in /etc/{fonts,ld.so.cache,nsswitch.conf,passwd,group,localtime,os-release,hosts} \
+         /var/cache/fontconfig /sys/{dev/char,devices/platform/dpu_drm,devices/system/cpu,class/drm,bus/platform} \
+         /run/udev/data/c226:128;do
+    [[ ! -e $f ]] || base+=(--ro-bind "$f" "$f")
+done
+base+=(--ro-bind "$V" "$V" --ro-bind "$D/libhvgr.so" "$D/libhvgr.so"
+      --ro-bind "$D/libbishenggpucompiler_v200.so.15" "$D/libbishenggpucompiler_v200.so.15"
+      --ro-bind "$K/out" /kit/out
+      --tmpfs /work --chdir /work --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /work
+      --setenv LANG C.UTF-8 --setenv D "$D")
+width=1920 height=1280
+limit=75
+data=$S/workspace
+if [[ $kind == verify ]]; then
+    mkdir -m700 "$R/view"
+    if (( video ));then touch "$R/view/video";fi
+    if [[ $1 == fullcheck || $1 == scalecheck ]];then
+        full=1
+        if [[ ${STUDIO_WM_COMPOSITE:-0} == 1 ]];then touch "$R/view/composite";fi
+    fi
+    if (( playback_test ));then
+        daily=1
+        data=$R/files
+        mkdir -pm700 "$data/Downloads"
+        touch "$R/view/playback"
+        if (( tone_test ));then
+            if [[ $1 == hold ]];then touch "$R/view/hold";fi
+            touch "$R/view/sound"
+            bash sound-test "$R" 7>&- 8>&- 9<"$R/network.bpf" >"$R/tones.json" 2>"$R/tones.log" &
+            sound_pid=$!
+            for i in {1..150};do
+                [[ ! -f $R/audio/ready ]] || break
+                kill -0 "$sound_pid" 2>/dev/null || { tail -9 "$R/tones.log";exit 1; }
+                sleep .04
+            done
+            [[ -f $R/audio/ready && -S $R/audio/native ]]
+        fi
+        timeout -k 3 42 "${base[@]}" --unshare-net --ro-bind /usr /usr --bind "$data/Downloads" /out \
+            --ro-bind "$K/video/tools/usr" /tools/usr --ro-bind "$K/player/pattern.py" /kit/pattern.py \
+            -- python3 -I - "$1" 7>&- 8>&- 9<"$R/network.bpf" <<'MAKE'
+import runpy
+import shutil
+runpy.run_path("/kit/pattern.py")["make"]("1920x1080")
+import subprocess
+import sys
+if sys.argv[1] in ("sound", "hold"):
+    t = "/tools/usr/lib/aarch64-linux-gnu"
+    subprocess.run(["/tools/usr/bin/ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-i", "bars.mp4",
+                    "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=2", "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "128k", "/out/隔离播放 1080p.MP4"],
+                   env={"LD_LIBRARY_PATH": f"{t}:{t}/blas:{t}/lapack"}, timeout=12, check=True)
+else:
+    shutil.copyfile("bars.mp4", "/out/隔离播放 1080p.MP4")
+MAKE
+    fi
+    if [[ $1 == browsercheck ]];then limit=135;fi
+    if [[ $1 == cycle ]];then limit=115; touch "$R/view/cycle";fi
+    if [[ $1 == https || $1 == zhweb ]];then
+        data=$R/files
+        daily=1
+        mkdir -pm700 "$data/Downloads"
+        touch "$R/view/https"
+    fi
+    if [[ $1 == session || $1 == ime ]];then
+        if (( zh ));then touch "$R/view/ime";fi
+        data=$R/files
+        daily=1
+        mkdir -pm700 "$data/Documents" "$data/Downloads"
+        touch "$R/view/session" "$data/Documents/test.txt"
+    fi
+    if [[ $1 == xfcedaily ]];then
+        daily=1
+        data=$R/files
+        mkdir -pm700 "$data/Documents" "$data/Downloads"
+        mkdir -m700 "$data/Documents"/{Wayland,Vulkan,OpenGL}
+        touch "$R/view/xfcedaily" "$data/Documents/test.txt"
+        case ${STUDIO_TEST_XFCE_SIZE:-window} in
+            2160x1440|2880x1920)
+                echo "$STUDIO_TEST_XFCE_SIZE" >"$R/view/xfce-size"
+                full=1
+                if [[ ${STUDIO_WM_COMPOSITE:-0} == 1 ]];then touch "$R/view/composite";fi ;;
+            window) ;;
+            *) exit 2 ;;
+        esac
+    fi
+    view=(--ro-bind "$X" /kit/Xvfb --ro-bind "$S/check-window.py" /kit/check-window.py --bind "$R/view" /test)
+    if [[ $1 == preview || ( $1 == xfcedaily && ${STUDIO_TEST_RECORD:-0} == 1 && $full == 0 && ${STUDIO_TEST_PALETTE:-0} == 0 ) ]];then
+        (cd "$K";sha256sum --quiet -c <<'TOOLS'
+249e6abb898538aeae5165a6cee0748b73f4791afb02e088d19bc5321dfe2a4e  video/tools/usr/bin/ffmpeg
+5f47ad172b221b4e5bfaacfd9dd0aab092d02d83dd990a331ad8d62ac47817f1  video/tools/usr/bin/ffprobe
+TOOLS
+        )
+        view+=(--ro-bind "$K/video/tools/usr" /av)
+        touch "$R/view/preview"
+    fi
+    mode=verify
+else
+    python3 -IB check_host.py
+    view=(--ro-bind /tmp/.X11-unix/X0 /tmp/.X11-unix/X0 --ro-bind "$HOME/.Xauthority" /tmp/auth)
+    mode=window
+    limit=90
+fi
+if [[ $1 == graphics ]];then
+    [[ $kind == verify && $mode == verify ]]
+    xdesk=1
+    touch "$R/view/graphics"
+fi
+if (( xdesk ));then
+    source ./xdesk.sh
+    prepare_xdesk
+fi
+if [[ $1 == xfce ]];then
+    [[ $kind == verify && $mode == verify && $xdesk == 0 && $daily == 0 ]]
+    source ./xdesk.sh
+    verify_xdesk
+    touch "$R/view/xfce"
+    view+=(--ro-bind "$K/wsi/bin/render-node.so" /kit/render-node.so)
+fi
+if [[ $1 == zhweb && ${STUDIO_TEST_XFCE:-0} == 1 ]];then
+    [[ $mode == verify && $data == "$R/files" && -f $R/view/https && ! -e $R/view/preview ]]
+    mkdir -pm700 "$data/Documents";xfce=1
+elif [[ $1 == combined && ${STUDIO_TEST_XFCE:-0} == 1 ]];then
+    [[ $mode == verify && $data == "$R/files" && $playback_test == 1 ]]
+    mkdir -pm700 "$data/Documents";touch "$R/view/xfce-media";xfce=1
+fi
+if (( xfce ));then
+    source ./xfce-session.sh
+    prepare_xfce "$1"
+fi
+# A zero duration keeps the user-launched window open until they close it.
+if (( daily )) && [[ $kind != verify ]];then limit=0;fi
+for icon in Firefox TextEditor Console Calculator QtQuick GTK4;do
+    view+=(--ro-bind "$S/launch" "/kit/$icon")
+done
+if (( video ));then
+    view+=(--ro-bind "$S/launch" /kit/LocalVideo
+           --ro-bind "$K/player/runtime/usr/share/icons/hicolor/32x32/apps/mpv.png" /kit/movie.png)
+fi
+timeout -k 2 "$limit" "${base[@]}" --ro-bind /usr /usr --unshare-net "${view[@]}" --bind "$runtime" /work/runtime \
+  --ro-bind "$K/usr" /kit/usr --ro-bind "$S/bin/renderer.so" /kit/renderer.so --ro-bind "$S/bin/backend.so" /kit/backend.so \
+  --ro-bind "$S/server" /kit/server --ro-bind "$S/cache/icons" /kit/icons \
+  --ro-bind "$K/browser/usr/share/icons/hicolor/32x32/apps/firefox-esr.png" /kit/firefox.png \
+  -- bash /kit/server "$mode" "$width" "$height" "$1" "$full" 7>&- 8>&- 9<"$R/network.bpf" </dev/null >"$R/server.out" 2>"$R/server.log" &
+server=$!
+for i in {1..160}; do
+    if [[ -S $runtime/studio ]] && grep -q 'Studio open ' "$R/server.log"; then break;fi
+    kill -0 "$server" 2>/dev/null || break
+    sleep .05
+done
+if [[ ! -S $runtime/studio ]] || ! grep -q 'Studio open ' "$R/server.log";then
+    tail -25 "$R/server.log" >&2
+    exit 1
+fi
+client=(--perms 0700 --dir /work/runtime --ro-bind "$runtime/studio" /work/runtime/lab
+        --ro-bind "$K/usr" /kit/usr)
+start() {
+    local app=$1
+    if (( xfce )) && [[ $app != info ]];then
+        local sock=$runtime/xf-app-${app:0:1}
+        [[ -S $sock && -O $sock && ! -L $sock ]] || return 1
+        local -a client=(--perms 0700 --dir /work/runtime --ro-bind "$sock" /work/runtime/lab
+            --ro-bind "$K/usr" /kit/usr)
+    fi
+    local -a extra=(--ro-bind /usr /usr --ro-bind "$S/client" /kit/start) net=(--unshare-net)
+    local app_mode=$mode filter=$R/network.bpf page=scene log=$R/$1.log out=$R/$1.out
+    case "$app" in
+        video)
+            (( video )) || return 2
+            local f hash name
+            extra=(--dev-bind /dev/vcodec_vdec /dev/vcodec_vdec --ro-bind "$S/movie" /kit/start
+                   --ro-bind "$S/movie.py" /kit/movie.py --ro-bind "$S/cache/picker" /kit/picker
+                   --ro-bind "$K/apps/bin/client" /kit/client --ro-bind "$K/bridge/bin/client" /kit/nv12
+                   --ro-bind "$K/player/runtime/usr" /mpv/usr --ro-bind "$K/video/tools/usr" /tools/usr)
+            for f in /usr/{bin,share,sbin,lib/aarch64-linux-gnu,lib/ld-linux-aarch64.so.1,lib/python3.11,lib/python3};do
+                [[ ! -e $f ]] || extra+=(--ro-bind "$f" "$f")
+            done
+            while read -r hash name;do
+                [[ $name =~ ^[a-zA-Z0-9_.]+\.so$ ]]
+                extra+=(--ro-bind "$K/video/vendor/$name" "/usr/lib/$name")
+            done <"$K/video/uos.sha256"
+            if [[ $exercise == video ]];then
+                extra+=(--ro-bind "$K/player/pattern.py" /kit/pattern.py --ro-bind "$K/player/bin/observe.so" /kit/observe.so
+                        --ro-bind "$K/bridge/inside.py" /kit/common.py)
+            else
+                (( daily )) && [[ -d $data/Downloads && ! -L $data/Downloads ]] || return 2
+                [[ $kind != verify || ( $playback_test == 1 && $data == "$R/files" ) ]] || return 2
+                app_mode=desktop
+                extra+=(--ro-bind "$data/Downloads" /work/Downloads)
+                if [[ $kind != verify && ${STUDIO_AUDIO:-0} == 1 ]];then
+                    [[ -S /run/user/$EUID/pulse/native && -O /run/user/$EUID/pulse/native ]]
+                    extra+=(--ro-bind "/run/user/$EUID/pulse/native" /audio/native --setenv PULSE_SERVER unix:/audio/native)
+                fi
+            fi ;;
+        firefox|info)
+            if (( zh ));then
+                # Assemble the Debian browser with the matching system language
+                # pack without modifying the original installation or the XPI.
+                local path basepath=/kit/browser/usr/lib/firefox-esr
+                extra+=(--tmpfs /kit/browser)
+                for path in "$K/browser/usr/lib/firefox-esr"/*;do
+                    case ${path##*/} in
+                        browser) continue ;;
+                        firefox-bin) extra+=(--symlink firefox-esr "$basepath/firefox-bin") ;;
+                        distribution) extra+=(--symlink ../../share/firefox-esr/distribution "$basepath/distribution") ;;
+                        *) [[ ! -L $path ]];extra+=(--ro-bind "$path" "$basepath/${path##*/}") ;;
+                    esac
+                done
+                extra+=(--ro-bind "$K/browser/usr/lib/firefox-esr/browser/omni.ja" "$basepath/browser/omni.ja"
+                    --ro-bind "$K/browser/usr/share/firefox-esr" /kit/browser/usr/share/firefox-esr
+                    --symlink ../../../share/firefox-esr/browser/chrome "$basepath/browser/chrome"
+                    --symlink ../../../share/firefox-esr/browser/defaults "$basepath/browser/defaults"
+                    --ro-bind "$S/cache/zh" "$basepath/browser/extensions")
+            else
+                extra+=(--ro-bind "$K/browser/usr/lib/firefox-esr" /kit/browser/usr/lib/firefox-esr)
+            fi
+            extra+=(--ro-bind "$K/browser/usr/lib/aarch64-linux-gnu" /kit/browser/usr/lib/aarch64-linux-gnu
+                --ro-bind "$K/access.py" /kit/access.py --ro-bind "$K/chromium/firefox-media.py" /kit/firefox-media.py
+                --ro-bind "$S/browser.py" /kit/browser.py)
+            if (( zh ));then extra+=(--remount-ro /kit/browser);fi
+            if [[ $exercise == xfcedaily ]];then extra+=(--setenv LAB_EGL_LOG 1 --setenv MOZ_LOG Dmabuf:4);fi
+            if (( daily )) && [[ $app != info ]];then
+                page=welcome
+                app_mode=desktop
+                extra+=(--bind "$data/Downloads" /work/Downloads)
+                if [[ $kind == web || $exercise == https || $exercise == zhweb ]];then
+                    if [[ $exercise == https || $exercise == zhweb ]];then
+                        [[ $data == "$R/files" && $kind == verify && $app == firefox ]]
+                        extra+=(--ro-bind "$S/site.py" /kit/site.py)
+                    fi
+                    app_mode=web
+                    net=()
+                    filter=$S/bin/firefox.bpf
+                    extra+=(--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/ssl/certs /etc/ssl/certs)
+                fi
+                if [[ $kind != verify && ${STUDIO_AUDIO:-0} == 1 ]];then
+                    [[ -S /run/user/$EUID/pulse/native && -O /run/user/$EUID/pulse/native ]]
+                    extra+=(--ro-bind "/run/user/$EUID/pulse/native" /audio/native --setenv PULSE_SERVER unix:/audio/native)
+                fi
+            elif [[ ( $exercise == loop || $exercise == cycle ) && $app == firefox ]];then
+                page=welcome
+                app_mode=loop
+                filter=$S/bin/firefox.bpf
+            fi
+            if [[ $exercise == preview || $exercise == graphics || $exercise == fullcheck || $exercise == scalecheck ]];then page=welcome;fi
+            if (( tone_test ));then
+                extra+=(--ro-bind "$R/wave.html" /kit/scene.html)
+            else
+                extra+=(--ro-bind "$S/cache/$page.html" /kit/scene.html)
+            fi ;;
+        gtk|qt)
+            extra+=(--ro-bind "$K/apps/runtime/usr" /apps --ro-bind "$K/apps/bin/client" /kit/client
+                    --ro-bind "$K/apps/scene.qml" /kit/scene.qml) ;;
+        terminal|editor|calculator)
+            extra+=(--ro-bind "$S/daily" /daily --ro-bind "$K/apps/bin/client" /kit/client)
+            if (( zh ));then
+                local f catalog=/usr/share/locale/zh_CN/LC_MESSAGES
+                extra+=(--tmpfs "$catalog" --setenv LANGUAGE zh_CN --setenv LANG zh_CN.UTF-8)
+                for f in "$catalog"/*.mo;do
+                    if [[ -f $f && ! -f $S/daily${catalog#/usr}/${f##*/} ]];then extra+=(--ro-bind "$f" "$f");fi
+                done
+                for f in "$S/daily${catalog#/usr}"/*.mo;do
+                    extra+=(--ro-bind "$f" "$catalog/${f##*/}")
+                done
+                extra+=(--remount-ro "$catalog")
+            fi
+            if (( daily ));then
+                extra+=(--bind "$data/Documents" /work/Documents --bind "$data/Downloads" /work/Downloads)
+                if [[ $exercise == session || $exercise == ime ]];then extra+=(--ro-bind "$R/view/session" /kit/save-test);fi
+                if [[ $exercise == xfcedaily ]];then extra+=(--ro-bind "$R/view/xfcedaily" /kit/save-test);fi
+            fi ;;
+        *) return 2 ;;
+    esac
+    if [[ $tone_test == 1 && ( $app == firefox || $app == video ) ]];then
+        if [[ $exercise == hold && $app == video ]];then extra+=(--ro-bind "$R/view/hold" /kit/hold);fi
+        [[ $kind == verify && -S $R/audio/native && $data == "$R/files" ]]
+        extra+=(--ro-bind "$R/audio/native" /audio/native --setenv PULSE_SERVER unix:/audio/native)
+    fi
+    if (( zh )) && [[ $app == firefox || $app == terminal || $app == editor ]];then
+        extra+=(--ro-bind "$S/ime.py" /kit/ime.py --ro-bind "$R/network.bpf" /kit/offline.bpf --setenv LANG zh_CN.UTF-8)
+    fi
+    if (( daily )) && [[ $kind != verify ]];then
+        log=/dev/null
+        out=/dev/null
+        if [[ $app_mode == window ]];then app_mode=desktop;fi
+    fi
+    if [[ $kind == verify ]];then
+        # Ensure no polling reader races the child's redirection setup.
+        : >"$log";: >"$out"
+    fi
+    "${base[@]}" "${net[@]}" "${client[@]}" "${extra[@]}" -- bash /kit/start "$app" "$app_mode" \
+      7>&- 8>&- 9<"$filter" </dev/null >"$out" 2>"$log" &
+    pid=$!
+}
+exercise=$1
+declare -A active
+source ./supervisor.sh
+if (( xfce ));then start_xfce;fi
+case $1 in
+    xfcedaily) source ./xfce-daily-test.sh;exit 0 ;;
+    fullcheck|scalecheck|preview) source ./verify-windows ;;
+    graphics) test_xdesk;exit 0 ;;
+    xfce) source ./xfce-test.sh;exit 0 ;;
+esac
+if [[ $kind == verify && ( $1 == video || $playback_test == 1 ) ]];then
+    if (( playback_test ));then open_app firefox;fi
+    sleep .55
+    touch "$R/view/begin"
+    if ! next_action 16;then tail -12 "$R/view/check.log";exit 1;fi
+    [[ $action == video ]]
+    open_app video
+    for i in {1..370};do
+        if grep -q '^Private MP4 picker ready$' "$R/video.out";then break;fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .07
+    done
+    if ! grep -q '^Private MP4 picker ready$' "$R/video.out";then
+        tail -20 "$R/video.log";exit 1
+    fi
+    touch "$R/view/picker"
+    for i in {1..400};do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .05
+    done
+    if kill -0 "$pid" 2>/dev/null;then tail -12 "$R/view/check.log";tail -9 "$R/video.log";exit 1;fi
+    wait "$pid" || { tail -20 "$R/video.log";tail -20 "$R/video.out";exit 1; }
+    touch "$R/view/eof"
+    for i in {1..110};do [[ ! -e $R/view/done ]] || break;sleep .05;done
+    tail -6 "$R/view/check.log"
+    test -e "$R/view/done"
+    if (( playback_test ));then
+        kill -0 "${active[firefox]}"
+        [[ ! -s $R/video.log ]] || ! grep -q '^LabVideo ' "$R/video.log" || exit 1
+    fi
+    if (( tone_test ));then
+        sleep .4
+        touch "$R/audio/finish"
+        wait "$sound_pid" || { tail -12 "$R/tones.log";exit 1; }
+        cat "$R/tones.json"
+    fi
+    python3 -I movie_report.py "$R" "$K/player/replay.py" | tee "$R/summary.json"
+    exit 0
+fi
+if [[ $1 == session || $1 == ime ]];then
+    sleep .55
+    open_app firefox
+    touch "$R/view/begin"
+    for i in {1..600};do
+        if [[ -e $R/view/done ]]||grep -q '^Traceback' "$R/view/check.log";then break;fi
+        kill -0 "$server" || break
+        if next_action .1;then
+            open_app "$action"
+            [[ $action == terminal || $action == editor || $action == calculator ]] || { echo "Unexpected panel action $action" >&2;exit 1; }
+            for j in {1..220};do
+                if grep -q ' swap 3 inode ' "$R/$action.log";then break;fi
+                if ! kill -0 "${active[$action]}" 2>/dev/null;then tail -9 "$R/$action.log";exit 1;fi
+                sleep .04
+            done
+            grep -q 'drawing HUAWEI | Maleoon 910 | OpenGL ES 3.2 B250' "$R/$action.log"
+            touch "$R/view/$action"
+        fi
+    done
+    tail -12 "$R/view/check.log"
+    test -e "$R/view/done"
+    if (( zh ));then
+        [[ $(cat "$data/Documents/test.txt") == 你好世界 ]]
+        for a in editor firefox;do grep -Fq 'Loaded addon pinyin' "$R/$a.log";done
+        if grep -q 'error in client communication' "$R/server.log";then exit 1;fi
+        echo "Private Firefox clipboard and editor Pinyin verified"
+    else
+        [[ $(cat "$data/Documents/test.txt") == maleoon910 ]]
+    fi
+    for i in {1..80};do kill -0 "$server" 2>/dev/null || break;sleep .06;done
+    if kill -0 "$server" 2>/dev/null;then echo "Desktop remained open" >&2;exit 1;fi
+    wait "$server"
+    echo "Private document and window close verified"
+    for app in editor calculator terminal;do
+        if grep -E 'CRITICAL|Invalid type' "$R/$app.log";then exit 1;fi
+    done
+    exit 0
+fi
+if [[ $1 == tools ]];then
+    sleep .5
+    touch "$R/view/tools" "$R/view/begin"
+    for a in terminal editor calculator;do
+        start "$a"
+        for i in {1..160};do
+            if grep -q ' swap 3 inode ' "$R/$a.log";then break;fi
+            kill -0 "$pid" 2>/dev/null||{ tail -9 "$R/$a.log";exit 1;}
+            sleep .06
+        done
+        sleep 1
+        grep 'drawing HUAWEI | Maleoon 910 | OpenGL ES 3.2 B250' "$R/$a.log"|head -1
+        touch "$R/view/$a"
+        for i in {1..160};do [[ ! -f "$R/view/$a-ok" ]]||break;sleep .05;done
+        [[ -f "$R/view/$a-ok" ]]|| { tail "$R/view/check.log";exit 1; }
+        if grep -E 'CRITICAL|Invalid type' "$R/$a.log";then echo "failed $a";exit 1;fi
+        kill -0 "$pid"
+    done
+    grep -F 'set_title("maleoon910' "$R/editor.log" |tail -1
+    exit
+fi
+if [[ $1 == https || $1 == zhweb ]];then
+    start firefox
+    for i in {1..450};do
+        if grep -qxF 'HTTPS process checks passed' "$R/firefox.out";then break;fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .07
+    done
+    grep -xF 'HTTPS process checks passed' "$R/firefox.out" || { tail -8 "$R/firefox.log"; exit 1; }
+    touch "$R/view/begin"
+    wait "$pid" || { tail -8 "$R/firefox.log";tail -4 "$R/view/check.log";exit 1; }
+    grep -xF 'HTTPS Debian document ready' "$R/firefox.out"
+    grep -xF 'Compositing / WebRender' "$R/firefox.out"
+    grep -xF 'Window Protocol / wayland' "$R/firefox.out"
+    for api in 1 2;do grep -xF "WebGL $api Driver Renderer / HUAWEI -- Maleoon 910" "$R/firefox.out";done
+    grep -Fq 'GL renderer: Maleoon 910' "$R/server.log"
+    test -f "$R/view/typed"
+    if (( xfce ));then verify_xfce_web;fi
+    exit 0
+fi
+if [[ $1 == browsercheck ]];then
+    fail=0
+    for i in {1..12};do
+        start info
+        if wait "$pid" && grep -Fxq 'Compositing / WebRender' "$R/info.out" &&
+            grep -Fxq 'WebGL 2 Driver Renderer / HUAWEI -- Maleoon 910' "$R/info.out";then
+            echo "Firefox $i WebRender OK"
+        else
+            echo "Firefox $i failed"
+            tail -4 "$R/info.log"
+            fail=1
+        fi
+        mv -- "$R/info.out" "$R/run-$i.out"
+        mv -- "$R/info.log" "$R/run-$i.log"
+    done
+    exit "$fail"
+fi
+if [[ $kind == verify ]];then
+    start info
+    wait "$pid" || { tail -15 "$R/info.log";exit 1; }
+    grep -Fxq 'Compositing / WebRender' "$R/info.out"
+    if [[ $1 == loop || $1 == cycle ]];then touch "$R/view/http";fi
+    grep -Fxq 'Window Protocol / wayland' "$R/info.out"
+    for api in 1 2;do grep -Fxq "WebGL $api Driver Renderer / HUAWEI -- Maleoon 910" "$R/info.out";done
+    sleep .65
+    touch "$R/view/begin"
+    if ! next_action 6;then tail -12 "$R/view/check.log";exit 1;fi
+    [[ $action == firefox ]]
+    open_app "$action"
+    for i in {1..170};do
+        if grep -Fq 'imported size 1024 x 1024 format 34325241 planes 1' "$R/firefox.log";then break;fi
+        if ! kill -0 "${active[firefox]}" 2>/dev/null;then tail -8 "$R/firefox.log";exit 1;fi
+        sleep .06
+    done
+    grep -Fq 'imported size 1024 x 1024 format 34325241 planes 1' "$R/firefox.log"
+    sleep 1.5
+    touch "$R/view/browser"
+    for i in {1..1250};do
+        if grep -q "^Traceback" "$R/view/check.log";then break;fi
+        [[ ! -f "$R/view/interacted" ]]||break
+        sleep .05
+    done
+    [[ -f "$R/view/interacted" ]] || { tail -12 "$R/view/check.log";exit 1; }
+    open_app qt
+    sleep 2
+    open_app calculator
+    sleep 4
+    touch "$R/view/together"
+    for i in {1..120};do [[ ! -f "$R/view/done" ]]||break;sleep .05;done
+    tail -10 "$R/view/check.log"
+    test -f "$R/view/done"
+    kill -0 "$server" "${active[@]}"
+    python3 -I report.py "$R"|tee "$R/summary.json"
+elif (( daily ));then
+    source ./watch.sh
+    echo "独立桌面已启动，关闭外层窗口即可退出。"
+    open_app firefox
+    while kill -0 "$server" 2>/dev/null;do
+        if (( xfce )) && ! kill -0 "$xsession_pid" 2>/dev/null;then
+            echo '独立 Xfce 已退出，关闭临时桌面。' >&2;exit 1
+        fi
+        for app in "${!active[@]}";do reap_desktop_app "$app";done
+        if next_action .4;then
+            reap_desktop_app "$action"
+            open_app "$action"
+        fi
+    done
+    wait "$server"
+else
+    echo "Temporary desktop ready"
+    open_app firefox
+    until=$((SECONDS+88))
+    launch_qt=$((SECONDS+7))
+    launch_calc=$((SECONDS+14))
+    while (( SECONDS < until )) && kill -0 "$server" 2>/dev/null;do
+        if (( SECONDS >= launch_qt ));then open_app qt;launch_qt=$until;fi
+        if (( SECONDS >= launch_calc ));then open_app calculator;launch_calc=$until;fi
+        if next_action .2;then open_app "$action";fi
+    done
+fi

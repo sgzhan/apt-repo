@@ -1,0 +1,32 @@
+#!/bin/sh
+# Restrict requests to the local UID used by the provisioned graphics kit.
+set -eu
+umask 077
+PATH=/usr/bin:/bin
+export PATH
+base=/usr/lib/l540x-wayland
+user=$(id -un)
+registered=$(getent passwd 1000 | cut -d: -f6)
+if [ "$(id -u)" != 1000 ] || [ "$(id -ru)" != 1000 ] ||
+   [ -z "$registered" ] || [ "${HOME-}" != "$registered" ] ||
+   [ "$registered" = "${registered#/home/}" ] || [ ! -d "$HOME" ] || [ -L "$HOME" ];then
+    echo 'L540x Wayland 仅供已配置的 UID 1000 账户使用。' >&2
+    exit 2
+fi
+case "${1-}" in
+    --status)
+        [ "$#" -eq 1 ] || exit 2
+        exec /usr/bin/python3 -IB "$base/status" ;;
+    --check|--offscreen)
+        [ "$#" -eq 1 ] || exit 2
+        exec env -i PATH="$PATH" HOME="$HOME" USER="$user" LANG=C.UTF-8 "$base/launch" "$1" ;;
+    '')
+        [ "$#" -eq 0 ] || exit 2
+        [ -z "${DISPLAY-}${WAYLAND_DISPLAY-}${SSH_CONNECTION-}${SSH_TTY-}" ] &&
+            [ "${XDG_SESSION_TYPE-}" = wayland ] && [ "${XDG_SEAT-}" = seat0 ] || exit 3
+        exec env -i PATH="$PATH" HOME="$HOME" USER="$user" LOGNAME="$user" LANG=C.UTF-8 \
+            XDG_SESSION_TYPE=wayland XDG_SEAT=seat0 XDG_SESSION_ID="${XDG_SESSION_ID-}" \
+            XDG_SEAT_PATH="${XDG_SEAT_PATH-}" XDG_VTNR="${XDG_VTNR-}" \
+            XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR-}" "$base/launch" --login ;;
+    *) exit 2 ;;
+esac
