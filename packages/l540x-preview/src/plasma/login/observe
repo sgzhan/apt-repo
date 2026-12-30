@@ -1,0 +1,17 @@
+#!/bin/bash
+# Called from KDE's own autostart. Only retain rendering and mode information.
+set -euo pipefail
+umask 077
+[[ $EUID != 0 && $L540X_LOG == "$HOME"/.local/state/l540x-plasma/run.???????? &&
+   -d $L540X_LOG && -O $L540X_LOG && ! -L $L540X_LOG &&
+   $XDG_SESSION_TYPE == wayland && -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]]
+for i in {1..12};do
+    if timeout 4 /usr/lib/qt5/bin/qdbus org.kde.KWin /KWin supportInformation \
+        | grep -E '^(Operation Mode|Geometry: |Refresh Rate: |Compositing is|Compositing Type: |OpenGL (renderer string: |version string: |vendor string: |platform interface: ))' \
+        >"$L540X_LOG/support.tmp" && grep -q '^Compositing is' "$L540X_LOG/support.tmp";then
+        mv -T "$L540X_LOG/support.tmp" "$L540X_LOG/support"
+        exit 0
+    fi
+    sleep 1
+done
+exit 1

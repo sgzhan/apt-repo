@@ -1,0 +1,9 @@
+538b8b5629ffecf2ead07a53ad908bbf7bd4730d9c658c83ca1bac57fbeb1327  libhvgr.so
+84d763a7f7a251ae5b89f75366f221ddcd1852199ffe57f8f413632f7734f9e2  libbishenggpucompiler_v200.so.15
+eff260e035e2f3c29015b8c5641ed6f04414d503418e21cd6d4408f563821710  dma-lab/vendor/libGFX_hisi.so.0.8.0
+43937ba916d51b9bb29f5ec5c0d08d3b9db4edb389a8cbd6f767355cbe907fa6  dma-lab/vendor/libwayland-client.so.0
+ac5c095c4c3c895336d4c955bee695dda0281d963bea8f40fdb3003a323cdbdf  dma-lab/vendor/libc_secshared.so
+f7755745d35a5d0952646e3bfd7c9d88fbac689be8dc83ea503a33ec7b4d6aad  dma-lab/vendor/libffi.so.6
+2b3b009dc1068054ff61d0026336cb3a9c90d476ae4248ef5bba6c9ad590ed3e  wayland-lab/apps/runtime/usr/qtgles/libQt5Gui.so.5
+f739610c882ed181b76636c181e428d4f09ef2173b313530ad41eafd18177284  wayland-lab/apps/runtime/usr/qtgles/libQt5Quick.so.5
+c879c6f13ed15a6877743a95d06a39d65d972f5a0e0381c3842035573c08f439  wayland-lab/apps/bin/client/libEGL.so.1

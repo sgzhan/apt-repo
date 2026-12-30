@@ -9,3 +9,4 @@ public/
 *.key
 *.gpg
 apt-public.asc
+!packages/l540x-preview/pool/l540x-*_arm64.deb

@@ -1,0 +1,9 @@
+# shellcheck shell=bash
+# Run from video/vp9 on ARM64 Debian 12. No installation or system edits.
+out=out/live
+dev=$out/dev/usr
+inc=../tools/usr/include
+cflags=(-std=gnu11 -I. -I"$inc" -I"$inc/libdrm" -O2 -Werror -Wall -Wextra
+        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,defs)
+gst=(-I"$dev/include/glib-2.0" -I"$dev/lib/aarch64-linux-gnu/glib-2.0/include"
+     -I"$dev/include/gstreamer-1.0" -l:libgstcodecparsers-1.0.so.0)

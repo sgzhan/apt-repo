@@ -1,0 +1,25 @@
+#!/bin/bash
+# Reuse installed libraries and the local APT index. Extract matching headers privately.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")/.."
+[[ $UID -gt 0 && $(uname -m) == aarch64 && -O . && ! -L out && ! -L out/live ]]
+mkdir -p out/live
+source live/compile-env
+if [[ ${1:-} == --headers ]];then
+    p=$(mktemp -d "$out/packages.XXXXXXXX")
+    (cd "$p"
+     for spec in libgstreamer-plugins-bad1.0-dev:libgstreamer-plugins-bad1.0-0 \
+                 libgstreamer1.0-dev:libgstreamer1.0-0 \
+                 libgstreamer-plugins-base1.0-dev:libgstreamer-plugins-base1.0-0 \
+                 libglib2.0-dev:libglib2.0-0;do
+         ver=$(dpkg-query -W -f='${Version}' "${spec#*:}")
+         apt-get -q download "${spec%:*}=$ver"
+     done
+     for f in *.deb;do dpkg-deb -x "$f" dev;done)
+    [[ ! -e $out/dev ]] && mv -T "$p/dev" "$out/dev"
+fi
+[[ -s $dev/include/gstreamer-1.0/gst/codecparsers/gstvp9parser.h ]]
+bash live/ladder
+gcc "${cflags[@]}" live/check.c "${gst[@]}" -o "$out/check"
+"$out/check" "$out"/ladder/*.ivf

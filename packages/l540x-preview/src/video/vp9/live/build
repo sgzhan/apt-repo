@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")/.."
+[[ $UID -gt 0 && -O . && ! -L out && ! -L out/live ]]
+(cd ..;python3 -I prepare.py --check-only)
+source live/compile-env
+bash live/check-headers >/dev/null
+B=$(mktemp -d "$out/build.XXXXXXXX")
+cp "$inc"/OMX*.h "$B/"
+sed -i -e 's/^typedef unsigned long OMX_U32;/typedef unsigned int OMX_U32;/' \
+    -e 's/^typedef signed long OMX_S32;/typedef signed int OMX_S32;/' "$B/OMX_Types.h"
+python3 -I vtable.py "$B/vtable.h"
+gcc -I"$B" -DL540_STREAM "${cflags[@]}" -pthread -Wno-unused-function live/decoder.c "${gst[@]}" \
+    -l:libseccomp.so.2 -L../vendor -Wl,-rpath-link,../vendor -Wl,--no-as-needed -l:liblog.so \
+    -l:libvcodecosal.so -l:libvcodecbase.so -l:libvcodeccommon.so -l:libvcodecdfx.so \
+    -l:libOMX_Core.so -Wl,--as-needed -o "$B/decoder"
+gcc -I"$B" -DL540_STREAM "${cflags[@]}" -Wno-unused-parameter -fPIC -shared \
+    -fvisibility=hidden va.c -o "$B/l540stream_drv_video.so"
+gcc -shared -fPIC -Wl,-z,relro,-z,now,-soname,libGL.so,--no-as-needed -l:libGL.so.1 \
+    -x c - -o "$B/l540-rdd-GL.so" </dev/null
+for name in decoder l540stream_drv_video.so l540-rdd-GL.so;do
+    chmod 700 "$B/$name"
+    mv -Tf -- "$B/$name" "$out/$name"
+done
+rm -- "$B/vtable.h" "$B"/OMX*.h
+rmdir "$B"
+sha256sum va.c va-state.h vtable.py wire.h packet.h omx.h il-output.h live/{build,compile-env,decoder.c,*.h} \
+    "$out"/{decoder,l540stream_drv_video.so,l540-rdd-GL.so} >"$out"/build.sha256

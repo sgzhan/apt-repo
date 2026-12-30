@@ -1,0 +1,45 @@
+# Common bwrap for the Debian ESR launcher and its isolated tests.
+# L, D, K, V, source, socket, profile and downloads supplied by the caller.
+[[ $EUID != 0 && $UID == "$EUID" && $socket == /* && -S $socket && -O $socket && ! -L $socket &&
+   -d $profile && -O $profile && ! -L $profile && -d $downloads && -O $downloads && ! -L $downloads ]]
+[[ -x $source/firefox-esr && ! -L $source ]]
+(cd "$L"; sha256sum -c --quiet runtime.sha256)
+(cd "$D"; sha256sum -c --quiet "$L/required.sha256")
+(cd "$K"; sha256sum -c --quiet "$L/firefox.sha256")
+b=(bwrap --unshare-user --unshare-ipc --unshare-pid --unshare-uts --unshare-cgroup-try
+   --new-session --die-with-parent --cap-drop ALL --seccomp 9 --ro-bind /usr /usr
+   --symlink usr/lib /lib --symlink usr/bin /bin --symlink usr/sbin /sbin
+   --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm --tmpfs /var/lib/xkb
+   --tmpfs /work --chdir /work --perms 0700 --dir /work/runtime
+   --ro-bind "$socket" /work/runtime/lab --bind "$profile" /work/ff --bind "$downloads" /work/Downloads
+   --ro-bind "$source" /kit/browser/usr/lib/firefox-esr --ro-bind "$L/inner" /kit/inner)
+for device in /dev/hvgr0 /dev/dri/renderD128;do
+    [[ -c $device && -r $device && -w $device ]]
+    b+=(--dev-bind "$device" "$device")
+done
+for f in /etc/{fonts,ld.so.cache,nsswitch.conf,passwd,group,localtime,os-release,hosts,resolv.conf,ssl/certs,firefox-esr} \
+         /var/cache/fontconfig /sys/{dev/char,devices/platform/dpu_drm,devices/system/cpu,class/drm,bus/platform} \
+         /run/udev/data/c226:128;do
+    [[ ! -e $f ]] || b+=(--ro-bind "$f" "$f")
+done
+for name in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 \
+        libanl.so.1 libutil.so.1 libresolv.so.2 libnss_{compat,dns,files,hesiod}.so.2 \
+        libnsl.so.1 libBrokenLocale.so.1 gconv;do
+    [[ -e $L/rt/$name && ! -L $L/rt/$name ]]
+    b+=(--ro-bind "$L/rt/$name" "/usr/lib/aarch64-linux-gnu/$name")
+done
+for name in libGFX_hisi.so.0 libGL.so libGLESv2.so.2;do
+    b+=(--ro-bind "$V/libGFX_hisi.so.0.8.0" "/kit/gpu/$name")
+done
+for name in libwayland-client.so.0 libffi.so.6 libc_secshared.so;do
+    b+=(--ro-bind "$V/$name" "/kit/gpu/$name")
+done
+for name in libhvgr.so libbishenggpucompiler_v200.so.15;do
+    b+=(--ro-bind "$D/$name" "/kit/gpu/$name")
+done
+b+=(--ro-bind "$K/out/client/libEGL.so.1" /kit/gpu/libEGL.so.1
+   --ro-bind "$K/out/chgbm/libgbm.so.1" /kit/gpu/libgbm.so.1
+   --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /work --setenv LANG zh_CN.UTF-8
+   --setenv XDG_RUNTIME_DIR /work/runtime --setenv WAYLAND_DISPLAY lab --setenv XDG_SESSION_TYPE wayland
+   --setenv GDK_BACKEND wayland --setenv GSETTINGS_BACKEND memory --setenv GIO_USE_VFS local
+   --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/work/runtime/no-system)

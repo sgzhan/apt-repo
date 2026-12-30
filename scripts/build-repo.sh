@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Build a standard GPG-signed APT repository (dists/stable/main) for amd64 and arm64.
 
+SCRIPTS=$(dirname "$(realpath "$0")")
 DEBS_DIR="${1:-build/debs}"
 SITE_DIR="${2:-public}"
 
@@ -18,7 +19,7 @@ PAGES_URL="${APT_PAGES_URL:-${CI_PAGES_URL:-https://${REPO_ORIGIN}.gitlab.io/${R
 PAGES_URL="${PAGES_URL%/}"
 
 echo "==> Preparing APT repository in ${SITE_DIR}"
-rm -rf "${SITE_DIR}"
+[[ -n "$SITE_DIR" && ! -e "$SITE_DIR" && ! -L "$SITE_DIR" ]] || { echo "Use a fresh site directory" >&2;exit 2; }
 mkdir -p "${SITE_DIR}/pool/${COMPONENT}"
 
 # Copy .deb packages into pool/main/<first-letter>/<pkg>/ or pool/main/
@@ -79,6 +80,9 @@ apt-ftparchive \
     release "dists/${SUITE}" > "${TMP_RELEASE}"
 mv "${TMP_RELEASE}" "dists/${SUITE}/Release"
 
+# The preview has its own pool and suite. Validate all inputs without signing secrets.
+env -i PATH=/usr/bin:/bin LANG=C.UTF-8 python3 -IB "$SCRIPTS/check-l540x-preview.py" "$PWD"
+
 # Sign Release with GPG
 if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
     echo "ERROR: GPG_PRIVATE_KEY environment variable is not set." >&2
@@ -89,6 +93,12 @@ echo "==> Importing GPG private key"
 GPG_HOME="$(mktemp -d)"
 chmod 700 "${GPG_HOME}"
 export GNUPGHOME="${GPG_HOME}"
+cleanup_signer() {
+    gpgconf --homedir "$GPG_HOME" --kill gpg-agent 2>/dev/null || :
+    [[ -n $GPG_HOME && -O $GPG_HOME && ! -L $GPG_HOME && ${GPG_HOME##*/} == tmp.?????????? ]] &&
+        rm -rf -- "$GPG_HOME"
+}
+trap cleanup_signer EXIT
 
 # Support both raw key content (Variable) and file path (GitLab File variable)
 if [ -f "${GPG_PRIVATE_KEY}" ]; then
@@ -104,24 +114,38 @@ if [ -z "${KEY_ID}" ]; then
 fi
 echo "==> Signing Release with GPG key ${KEY_ID}"
 
-GPG_SIGN_OPTS=(--batch --yes --default-key "${KEY_ID}" --digest-algo SHA256)
-if [ -n "${GPG_PASSPHRASE:-}" ]; then
-    GPG_SIGN_OPTS+=(--pinentry-mode loopback --passphrase "${GPG_PASSPHRASE}")
-fi
-
-gpg "${GPG_SIGN_OPTS[@]}" --clearsign \
-    -o "dists/${SUITE}/InRelease" \
-    "dists/${SUITE}/Release"
-
-gpg "${GPG_SIGN_OPTS[@]}" -abs \
-    -o "dists/${SUITE}/Release.gpg" \
-    "dists/${SUITE}/Release"
+# Do not put the passphrase on the process command line.
+unset GPG_PRIVATE_KEY
+stable_sign() {
+    local opts=(--batch --yes --default-key "$KEY_ID" --digest-algo SHA256)
+    if [[ -n ${GPG_PASSPHRASE:-} ]]; then
+        printf '%s\n' "$GPG_PASSPHRASE" |
+            env -u GPG_PASSPHRASE gpg "${opts[@]}" --pinentry-mode loopback --passphrase-fd 0 "$@"
+    else
+        gpg "${opts[@]}" "$@"
+    fi
+}
+stable_sign --clearsign -o "dists/$SUITE/InRelease" "dists/$SUITE/Release"
+stable_sign -abs -o "dists/$SUITE/Release.gpg" "dists/$SUITE/Release"
 
 # Export public key for APT clients
 gpg --armor --export "${KEY_ID}" > gpg.asc
 
-# Clean up temporary GNUPGHOME
-rm -rf "${GPG_HOME}"
+# Only one primary signing identity, the one also used for stable.
+SIGNER=$(gpg --batch --with-colons --list-secret-keys "$KEY_ID" |
+    awk -F: '$1=="sec"{primary=1} $1=="fpr" && primary{print $10; primary=0}')
+[[ $SIGNER =~ ^[A-Fa-f0-9]{40}$ ]]
+export SIGNER
+PREVIEW="$SCRIPTS/../packages/l540x-preview"
+(cd "$PREVIEW"; sha256sum --strict --quiet -c "$SCRIPTS/l540x-preview.sha256")
+bash "$PREVIEW/src/plasma/stock/archive" "$PWD" \
+    "$PREVIEW"/pool/l540x-plasma-driver_*_arm64.deb \
+    "$PREVIEW"/pool/l540x-plasma-session_*_arm64.deb \
+    "$PREVIEW"/pool/l540x-vdec-driver_*_arm64.deb
+unset GPG_PASSPHRASE
+
+cleanup_signer
+trap - EXIT
 
 # Disable Jekyll processing on GitHub Pages
 touch .nojekyll

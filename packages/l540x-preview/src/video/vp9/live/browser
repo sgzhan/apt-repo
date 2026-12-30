@@ -1,0 +1,115 @@
+# shellcheck shell=bash
+# Source inside video/vp9. The app and the disconnected harness share the
+# exact VA/GL dispatch paths. No preferences or environment escape this launch.
+[[ $kind == stock || $kind == vdec ]]
+[[ $mode == test || $mode == app ]]
+[[ -O $w && -d $w && ! -L $w && ! -e $w/inner ]]
+L=/usr/lib/l540x-plasma
+if [[ ${bundled:-0} == 1 ]];then
+    [[ $F == */usr/lib/l540x-vdec && $PWD == "$F" &&
+       $kind == vdec && ${policy:-} == runtime ]]
+    L=${F%/*}/l540x-plasma
+fi
+V=$D/dma-lab/vendor
+source=/usr/lib/firefox-esr
+(cd "$L"; sha256sum --quiet -c - <<'CHECK'
+be84baf2b411ac9ad2f5e8e99fef734b385b0dd9e8b695a26d4af6fb853a0aa4  browser-env
+c3400204d9e7187cb5c44e53369bfbcf925cd6ed34e181c4aa28d3e33ac69257  inner
+CHECK
+)
+if ! sha256sum --quiet -c - <<'CHECK'
+08dea727511ad81d88cc92efba4b57b03759b2f221e77d00d11993da2c66d918  /usr/lib/firefox-esr/libxul.so
+CHECK
+then
+    echo 'Firefox ESR has changed. Use the original launcher until this build is verified.' >&2
+    exit 16
+fi
+source "$L/browser-env"
+if [[ ${policy:-auto} == runtime ]];then
+    # Launch-scoped Firefox defaults. Never rewrite user.js, prefs.js or the
+    # application. RDD still has both its own sandbox and the outer filter.
+    [[ ( $kind == vdec || ( $kind == stock && ${case_id:-} =~ ^(native|scrub)$ ) ) &&
+       -f live/runtime-inner && ( ${bundled:-0} == 1 || -O live/runtime-inner ) && ! -L live/runtime-inner ]]
+    defaults='pref("dom.ipc.forkserver.enable",false);'
+    # B250 may return obsolete or mixed tiles on a partial WebRender present.
+    # Apply to this launch only. Keep GPU WebRender, video DMA-BUF and VA-API.
+    defaults+='pref("gfx.webrender.max-partial-present-rects",0);'
+    defaults+='pref("gfx.webrender.allow-partial-present-buffer-age",false);'
+    defaults+='pref("media.av1.enabled",false);'
+    defaults+='pref("browser.tabs.hoverPreview.showThumbnails",false);'
+    defaults+='pref("media.suspend-background-video.delay-ms",60000);'
+    if [[ $kind == vdec ]];then
+        # Keep the active hardware decoder on long GOPs and slow seeks.
+        # This affects ESR's latency heuristic only, not decode errors.
+        defaults+='pref("media.ffmpeg.disable-software-fallback",true);'
+        if [[ ${bundled:-0} == 1 ]];then
+            # The physical output stays at 90 Hz. Pace this opt-in ESR at
+            # the source rate, independent of Wayland surface callbacks.
+            case ${video_clock:-timer60} in
+                timer60)
+                    defaults+='pref("widget.wayland.vsync.enabled",false);'
+                    defaults+='pref("layout.frame_rate",60);'
+                    # Leave room for VP9 references and outstanding frames
+                    # during seeks and resolution changes on the 16-slot VDEC.
+                    defaults+='pref("media.video-queue.hw-accel-size",4);' ;;
+                native) ;;
+                *) exit 4 ;;
+            esac
+        fi
+        if [[ ${transport:-default} == tcp ]];then
+            # Optional transport comparison. Keep HTTPS and the browser's
+            # normal TCP protocol negotiation intact.
+            defaults+='pref("network.http.http3.enable",false);'
+        fi
+    fi
+    b+=(--setenv MOZ_DEFAULT_PREFS "$defaults")
+    cp live/runtime-inner "$w/inner"
+else
+    sed '/^user_pref("layout.frame_rate",90);$/a user_pref("dom.ipc.forkserver.enable",false);\nuser_pref("browser.startup.homepage_override.mstone","ignore");' \
+        "$L/inner" >"$w/inner"
+    grep -Fxq 'user_pref("dom.ipc.forkserver.enable",false);' "$w/inner"
+    if [[ ${policy:-auto} =~ ^(vp9|smooth|paced)$ ]];then
+        # Only opt-in VP9 profiles suppress AV1. Keep other profiles untouched.
+        sed -i '/^user_pref("dom.ipc.forkserver.enable",false);$/a user_pref("media.av1.enabled",false);' "$w/inner"
+    fi
+    if [[ ${policy:-auto} =~ ^(smooth|paced)$ ]];then
+        sed -i '/^user_pref("dom.ipc.forkserver.enable",false);$/a user_pref("media.suspend-background-video.delay-ms",60000);' "$w/inner"
+    fi
+    if [[ ${policy:-auto} == paced ]];then
+        # Dedicated VA profile only. A burst of late preroll after a large seek
+        # must not be handled as a fatal hardware decode error by ESR 153.
+        sed -i '/^user_pref("dom.ipc.forkserver.enable",false);$/a user_pref("media.ffmpeg.disable-software-fallback",true);' "$w/inner"
+        # A thumbnail request for a background tab can kill ESR 153's RDD on
+        # this VA path even before mouse-down. Keep the text card and tab
+        # warm-up. The inner script seeds only a brand-new private VP9 profile.
+        sed -i '/^user_pref("dom.ipc.forkserver.enable",false);$/a user_pref("browser.tabs.hoverPreview.showThumbnails",false);' "$w/inner"
+    fi
+fi
+if [[ $kind == vdec ]];then
+    source live/workers
+    start_workers 3
+    # The custom driver and RDD GLVND dispatch live on a private, read-only
+    # runtime mount. Never install loaders into system paths.
+    mounted=0
+    for ((i=1;i<${#b[@]}-2;i++)); do
+        if [[ ${b[i]} == --ro-bind && ${b[i+1]} == /usr && ${b[i+2]} == /usr ]];then
+            libs=(--tmpfs /usr/lib --symlink aarch64-linux-gnu/ld-linux-aarch64.so.1 /usr/lib/ld-linux-aarch64.so.1)
+            for entry in /usr/lib/{aarch64-linux-gnu,python3.11,python3,dbus-1,firefox-esr,locale,gio,glib-networking,libexec};do
+                [[ ! -e $entry ]] || libs+=(--ro-bind "$entry" "$entry")
+            done
+            b=("${b[@]:0:i+3}" "${libs[@]}" "${b[@]:i+3}")
+            mounted=1
+            break
+        fi
+    done
+    (( mounted ))
+    sed -i 's|^export LD_PRELOAD=libffi.so.8 |export LD_PRELOAD=libffi.so.8:/usr/lib/l540stream_drv_video.so |' "$w/inner"
+    grep -q '^export LD_PRELOAD=libffi.so.8:/usr/lib/l540stream_drv_video.so ' "$w/inner"
+    b+=("${sockets[@]}" --setenv L540_VP9_MESA 1 --setenv L540_VP9_MODE browser
+        --ro-bind "$F/out/live/l540-rdd-GL.so" /usr/lib/l540-rdd-GL.so
+        --ro-bind "$F/out/live/l540stream_drv_video.so" /usr/lib/l540stream_drv_video.so
+        --remount-ro /usr/lib --setenv LIBVA_DRIVER_NAME l540stream
+        --setenv LIBVA_DRIVERS_PATH /usr/lib --setenv MOZ_DRM_DEVICE /dev/dri/renderD128)
+fi
+[[ -f "$F/live/jump.html" && ! -L $F/live/jump.html && ( ${bundled:-0} == 1 || -O $F/live/jump.html ) ]]
+b+=(--ro-bind "$w/inner" /kit/inner --ro-bind "$F/live/jump.html" /kit/jump.html)

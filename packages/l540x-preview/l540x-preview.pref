@@ -1,0 +1,7 @@
+Package: l540x-plasma-driver l540x-plasma-session l540x-vdec-driver
+Pin: release o=L540x-Preview,n=l540x-bookworm-preview
+Pin-Priority: 600
+
+Package: *
+Pin: release o=L540x-Preview,n=l540x-bookworm-preview
+Pin-Priority: -1

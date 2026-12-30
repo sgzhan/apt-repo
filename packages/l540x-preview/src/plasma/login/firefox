@@ -1,0 +1,43 @@
+#!/bin/bash
+# New profile, no access to the user's other browser profiles. No global flags.
+set -euo pipefail
+umask 077
+ulimit -c 0
+L=/usr/lib/l540x-plasma
+D=$HOME/.local/opt/l540x-vulkan
+K=$D/wayland-lab
+V=$D/dma-lab/vendor
+[[ $EUID != 0 && $# == 0 && $XDG_SESSION_TYPE == wayland && $XDG_RUNTIME_DIR == /run/user/"$UID" &&
+   $WAYLAND_DISPLAY =~ ^wayland-[0-9]+$ && $L540X_RUN == "$XDG_RUNTIME_DIR"/l540x.???????? &&
+   -O $L540X_RUN/ready && -f $L540X_RUN/ready ]]
+source=/usr/lib/firefox-esr
+socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+profile=$HOME/.local/share/l540x-plasma/firefox
+downloads=$HOME/Downloads/L540x-Firefox
+mkdir -pm700 "$profile" "$downloads"
+[[ $(stat -c %a "$profile") == 700 ]]
+source "$L/browser-env"
+if [[ -S $XDG_RUNTIME_DIR/pulse/native && -O $XDG_RUNTIME_DIR/pulse/native ]];then
+    b+=(--ro-bind "$XDG_RUNTIME_DIR/pulse/native" /audio/native --setenv PULSE_SERVER unix:/audio/native)
+fi
+proxy=
+box=$(mktemp -d "$L540X_RUN/browser.XXXXXXXX")
+finish() {
+    if [[ -n $proxy ]];then kill -TERM "$proxy" 2>/dev/null || :;wait "$proxy" || :;fi
+    if [[ -S $box/bus ]];then unlink "$box/bus";fi
+    rmdir "$box" || :
+}
+trap finish EXIT
+if [[ -S $XDG_RUNTIME_DIR/bus && -O $XDG_RUNTIME_DIR/bus && -x /usr/bin/xdg-dbus-proxy ]];then
+    /usr/bin/xdg-dbus-proxy "unix:path=$XDG_RUNTIME_DIR/bus" "$box/bus" --filter \
+        --talk=org.freedesktop.portal.Fcitx --talk=org.fcitx.Fcitx5 --talk=org.freedesktop.Notifications &
+    proxy=$!
+    for i in {1..20};do [[ ! -S $box/bus ]] || break; sleep .05;done
+    [[ -S $box/bus && -O $box/bus ]] && kill -0 "$proxy"
+    b+=(--ro-bind "$box/bus" /work/runtime/bus --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/work/runtime/bus)
+    if [[ ${GTK_IM_MODULE:-} == fcitx* ]];then b+=(--setenv GTK_IM_MODULE fcitx);fi
+    launch=(/bin/bash /kit/inner)
+else
+    launch=(/usr/bin/dbus-run-session -- /bin/bash /kit/inner)
+fi
+"${b[@]}" "${launch[@]}" 9<"$K/desktop/bin/firefox.bpf"

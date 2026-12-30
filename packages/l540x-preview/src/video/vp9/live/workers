@@ -1,0 +1,56 @@
+# shellcheck shell=bash
+# Source in video/vp9 with 'w' a fresh, private directory. No proxy or power changes.
+[[ $UID -gt 0 && -O $w && ! -L $w && $(stat -c %a "$w") == 700 &&
+   $(realpath "$w") == "$w" && ! -L out/live ]]
+vcodec_path=$PWD/../vendor
+vcodec_manifest=../uos.sha256
+if [[ ${bundled:-0} == 1 ]];then
+    [[ $PWD == "$F" && $F == */usr/lib/l540x-vdec ]]
+    vcodec_path=$K/video/vendor
+    vcodec_manifest=$F/uos.sha256
+    [[ -O $vcodec_path && $(realpath "$vcodec_path") == "$vcodec_path" ]]
+    (cd "$vcodec_path";sha256sum --quiet -c "$vcodec_manifest")
+else
+    [[ -O . ]]
+    (cd ..;python3 -I prepare.py --check-only)
+    sha256sum --quiet -c out/live/build.sha256
+fi
+workers=()
+sockets=()
+stop_workers() {
+    local pid
+    for pid in "${workers[@]}";do kill -TERM "$pid" 2>/dev/null || :;done
+    for pid in "${workers[@]}";do wait "$pid" 2>/dev/null || :;done
+    workers=()
+}
+start_workers() {
+    local lane pid dir hash name
+    local -a bw=(--unshare-all --new-session --die-with-parent --cap-drop ALL --dev /dev --proc /proc
+        --tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /sys --symlink usr/lib /lib
+        --dev-bind /dev/dri/renderD128 /dev/dri/renderD128
+        --dev-bind /dev/vcodec_vdec /dev/vcodec_vdec
+        --ro-bind /usr/lib/aarch64-linux-gnu /usr/lib/aarch64-linux-gnu
+        --ro-bind /usr/lib/ld-linux-aarch64.so.1 /usr/lib/ld-linux-aarch64.so.1
+        --ro-bind /etc/ld.so.cache /etc/ld.so.cache
+        --tmpfs /work --chdir /work --clearenv --setenv HOME /work --setenv LANG C
+        --setenv LD_LIBRARY_PATH /usr/lib --ro-bind "$PWD/out/live/decoder" /decoder)
+    while read -r hash name;do
+        [[ $name =~ ^[a-zA-Z0-9_.]+\.so$ && ! -L $vcodec_path/$name && -f $vcodec_path/$name ]]
+        [[ $name == *venc* ]] || bw+=(--ro-bind "$vcodec_path/$name" "/usr/lib/$name")
+    done <"$vcodec_manifest"
+    for ((lane=0;lane<$1;lane++));do
+        dir=$w/lane$lane
+        mkdir -m700 "$dir"
+        nice -n 5 bwrap "${bw[@]}" --bind "$dir" /run/l540-vp9 -- /decoder \
+           </dev/null >/dev/null 2>"$w/lane$lane.log" &
+        pid=$!
+        workers+=("$pid")
+        for i in {1..120};do
+            kill -0 "$pid" || { tail -6 "$w/lane$lane.log";return 1; }
+            if [[ -S $dir/decode ]] && grep -q '^ISOLATED ' "$w/lane$lane.log";then break;fi
+            sleep .025
+        done
+        [[ -S $dir/decode && -O $dir/decode ]] && grep -q '^ISOLATED ' "$w/lane$lane.log" || return 1
+        sockets+=(--ro-bind "$dir/decode" "/run/l540-vp9/decode$lane")
+    done
+}

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Explicitly opt in one application tree. Never export Mesa/Vulkan overrides from startplasma.
+set -euo pipefail
+umask 077
+[[ $UID -gt 0 && $UID == "$EUID" && $XDG_SESSION_TYPE == wayland && -n ${WAYLAND_DISPLAY:-} &&
+   ${L540X_RUN:-} == "$XDG_RUNTIME_DIR"/l540x.???????? && -O $L540X_RUN && ! -L $L540X_RUN &&
+   -f $L540X_RUN/ready && -O $L540X_RUN/ready && -s $L540X_RUN/maleoon.json ]]
+if (( $# < 2 ));then echo 'Usage: l540x-gpu {vulkan|zink} COMMAND [ARG...]' >&2;exit 2;fi
+D=$HOME/.local/opt/l540x-vulkan
+K=$D/wayland-lab
+mode=$1
+shift
+[[ $1 != -- ]] || shift
+(( $# > 0 ))
+unset LD_PRELOAD LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE ZINK_MALEOON_PV
+export VK_DRIVER_FILES=$L540X_RUN/maleoon.json VK_ICD_FILENAMES=$L540X_RUN/maleoon.json
+case $mode in
+    vulkan)
+        export LD_LIBRARY_PATH=$D ;;
+    zink)
+        gallium=libgallium-25.0.7-2~bpo12+1.so
+        [[ -n ${DISPLAY:-} && -O $XAUTHORITY && -s $XAUTHORITY ]]
+        [[ $(dpkg-query -W '-f=${Version}' libgl1-mesa-dri:arm64) == '25.0.7-2~bpo12+1' ]]
+        (cd "$K/wsi/bin/zink-indices";echo "1ea7e31c99d70f2d1fd412d15c0fea16b5ed144278d72416588235b0e1756932  $gallium"|sha256sum --quiet -c -)
+        export LD_LIBRARY_PATH=$K/wsi/bin/zink-indices:$D
+        export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink ZINK_MALEOON_PV=true ;;
+    *) exit 2 ;;
+esac
+exec "$@"

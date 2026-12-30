@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Plasma (L540x Wayland)
+Name[zh_CN]=Plasma（L540x 硬件加速）
+Comment=KWin on the built-in panel with Maleoon 910
+Comment[zh_CN]=KWin 直接驱动内屏，使用 Maleoon 910 合成
+Exec=/usr/bin/l540x-plasma
+TryExec=/usr/bin/l540x-plasma
+DesktopNames=KDE
+X-LightDM-DesktopName=KDE
+X-LightDM-Session-Type=wayland

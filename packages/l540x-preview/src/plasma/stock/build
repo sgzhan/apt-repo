@@ -1,0 +1,17 @@
+#!/bin/bash
+# Build only the private user-space driver modules. No Qt or KWin source.
+set -euo pipefail
+umask 077
+[[ $UID -gt 0 && $(uname -m) == aarch64 && -O . && ! -L out && -O out/server && ! -L out/server ]]
+S=${SRC:-$PWD/src}
+[[ -s "$S/head.c" && -s "$S/gbmshim.c" && -s "$K/usr/include/gbm.h" ]]
+(cd "$K"; sha256sum --quiet -c out/checksums apps/bin/client.sha256)
+common=(-fPIC -O2 -Wall -Wextra -Werror -shared -I"$K/usr/include" -I"$K/usr/include/libdrm"
+        -I"$S" -Ikit/stock -L"$K/out/gfx" -Wl,--no-as-needed,-z,relro,-z,now,-z,defs)
+vendor=(-l:libGFX_hisi.so.0 -ldl -pthread)
+gcc "${common[@]}" kit/stock/kms.c -l:libdrm.so.2 -ldl -pthread -o out/server/kms.so
+gcc "${common[@]}" kit/gbm.c kit/stock/panel-gbm.c "${vendor[@]}" -Wl,-soname,libgbm.so.1 -o out/server/libgbm.so.1
+gcc "${common[@]}" -DL540X_PANEL_EGL "$S/head.c" "${vendor[@]}" -Wl,-soname,libEGL.so.1 -o out/server/libEGL.so.1
+gcc "${common[@]}" kit/node.c -l:libwayland-server.so.0 -l:libdrm.so.2 -ldl -o out/server/node.so
+gcc "${common[@]}" kit/login/clean.c -o out/server/clean.so
+sha256sum out/server/{kms.so,libEGL.so.1,libgbm.so.1}

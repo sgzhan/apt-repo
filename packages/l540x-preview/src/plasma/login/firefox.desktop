@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox ESR (Maleoon)
+Name[zh_CN]=Firefox ESR（硬件加速）
+Comment=Dedicated Wayland profile on the L540x
+Comment[zh_CN]=使用单独的 Wayland 配置和下载目录
+Exec=/usr/lib/l540x-plasma/firefox
+TryExec=/usr/lib/l540x-plasma/firefox
+Icon=firefox-esr
+Categories=Network;WebBrowser;
+Terminal=false
+OnlyShowIn=KDE;
+StartupNotify=false

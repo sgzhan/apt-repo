@@ -1,0 +1,27 @@
+#!/bin/bash
+# Match the offline compositor, shell and GLES Qt to the cached Debian packages.
+set -euo pipefail
+umask 077
+[[ $UID -gt 0 && -O full && -O apt/pkgs && -s apt/apt.conf && -O kit/lab ]]
+export APT_CONFIG=$PWD/apt/apt.conf LC_ALL=C
+verify_file() {
+    local pkg=$1 file=$2 deb sha expected ver entry
+    local matches=(apt/pkgs/"${pkg}"_*_arm64.deb)
+    [[ ${#matches[@]} == 1 && -O ${matches[0]} && ! -L ${matches[0]} ]]
+    deb=${matches[0]}
+    ver=$(dpkg-deb -f "$deb" Version)
+    [[ $(dpkg-deb -f "$deb" Architecture) == arm64 && $(dpkg-deb -f "$deb" Package) == "$pkg" ]]
+    sha=$(sha256sum "$deb" |cut -b1-64)
+    expected=$(apt-cache show "$pkg:arm64=$ver" | awk '$1=="SHA256:"{print $2}'|sort -u)
+    [[ -n $sha && $sha == "$expected" ]] || { echo "package digest mismatch: $pkg" >&2;exit 2; }
+    entry=$(dpkg-deb --fsys-tarfile "$deb" |tar -xOf - "./$file" |sha256sum|cut -b1-64)
+    [[ -s full/$file && $entry == "$(sha256sum "full/$file" |cut -b1-64)" ]]
+    if [[ $pkg != *-gles ]];then cmp -s "full/$file" "/$file";fi
+    printf '%s %s %s %s\n' "$pkg" "$ver" "$entry" "$file"
+}
+verify_file kwin-wayland usr/bin/kwin_wayland
+verify_file kwin-common usr/lib/aarch64-linux-gnu/libkwin.so.5.27.5
+verify_file plasma-workspace usr/bin/plasmashell
+verify_file xwayland usr/bin/Xwayland
+verify_file libqt5gui5-gles usr/lib/aarch64-linux-gnu/libQt5Gui.so.5.15.8
+verify_file libqt5quick5-gles usr/lib/aarch64-linux-gnu/libQt5Quick.so.5.15.8

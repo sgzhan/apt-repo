@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+[[ $UID != 0 && $HOME == /work && $PWD == /work && -S /work/runtime/lab && ! -e /dev/dri/card0 &&
+   ! -v DISPLAY && ! -v XAUTHORITY && $(getconf GNU_LIBC_VERSION) == 'glibc 2.41' ]]
+grep -Eq '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+grep -Eq '^Seccomp:[[:space:]]*2$' /proc/self/status
+mkdir -p -m700 .config/gtk-3.0
+printf '%s\n' 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >.config/user-dirs.dirs
+if [[ ! -e ff/user.js ]];then
+    # Only initialize a new, dedicated profile. Do not re-write personal preferences on launch.
+    (set -o noclobber; cat >ff/user.js <<'EOF'
+user_pref("browser.shell.checkDefaultBrowser",false);
+user_pref("browser.aboutwelcome.enabled",false);
+user_pref("browser.download.folderList",2);
+user_pref("browser.download.dir","/work/Downloads");
+user_pref("gfx.blacklist.dmabuf.surface-export",4);
+user_pref("gfx.blacklist.dmabuf.surface-export.failureid","FEATURE_FAILURE_B250_NO_EXPORT");
+user_pref("gfx.webrender.max-partial-present-rects",0);
+user_pref("gfx.webrender.allow-partial-present-buffer-age",false);
+user_pref("layout.frame_rate",90);
+EOF
+    )
+fi
+export MOZ_ENABLE_WAYLAND=1 LAB_FIREFOX=1 LAB_LINEAR=1 LAB_PRIME=1
+export LD_PRELOAD=libffi.so.8 LD_LIBRARY_PATH=/kit/gpu:/kit/libs
+exec /kit/browser/usr/lib/firefox-esr/firefox-esr -no-remote -profile /work/ff "$@"

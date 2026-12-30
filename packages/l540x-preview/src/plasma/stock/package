@@ -1,0 +1,88 @@
+#!/bin/bash
+# Build an independent session and its upgradable, ABI-bounded driver.
+# No writes to dpkg, the desktop or any apt configuration.
+set -euo pipefail
+umask 077
+export LC_ALL=C.UTF-8 SOURCE_DATE_EPOCH=1798506000
+[[ $UID -gt 0 && $(uname -m) == aarch64 && -O . && -O out && ! -L out && -d out/server ]]
+v=0.2.0-4
+driver=l540x-plasma-driver
+session=l540x-plasma-session
+s=${SRC:-$PWD/src}
+here=$PWD
+(cd "$D"; sha256sum --quiet -c "$here/kit/login/required.sha256")
+(cd "$K"; sha256sum --quiet -c "$here/kit/login/firefox.sha256")
+(cd out
+ echo 'a5fa25b5c8e86ab24a64ee45ffdcb64fbb00922dfed5b90d421380bfb15418ed  runtime.sha256' |sha256sum --quiet -c -
+ sha256sum --quiet -c runtime.sha256)
+bash kit/terminals/stock-programs >out/stock-programs.txt
+cmp kit/terminals/debian-package-files.txt out/stock-programs.txt
+base=$(mktemp -d out/bundle.XXXXXXXX)
+finish() {
+    local name=$1 root=$base/$1 deps=$2 desc=$3 revision=$v
+    find "$root" -type d -exec chmod 755 {} +
+    find "$root" -type f -exec chmod a+r,go-w {} +
+    cat >"$root/DEBIAN/control" <<EOF
+Package: $name
+Version: $revision
+Section: x11
+Priority: optional
+Architecture: arm64
+Maintainer: L540x local build <root@localhost>
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: $deps
+Description: $desc
+ Session-local integration for Debian 12 on Huawei L540x with existing B250
+ drivers. No firmware or KWin build, maintainer scripts or system GL changes.
+EOF
+    (cd "$root"; find usr -type f -print0|sort -z|xargs -0 md5sum >DEBIAN/md5sums)
+    chmod 644 "$root/DEBIAN/"*
+    python3 -IB kit/stock/audit.py "$root"
+    local deb=out/${name}_${revision}_arm64.deb
+    dpkg-deb --root-owner-group -Zxz -z4 --threads-max=2 -b "$root" "$deb"
+    sha256sum "$deb"
+}
+for name in "$session" "$driver";do
+    install -d -m755 "$base/$name"/{DEBIAN,usr/lib/l540x-plasma} "$base/$name/usr/share/doc/$name"
+done
+
+target=$base/$driver/usr/lib/l540x-plasma/driver
+doc=$base/$driver/usr/share/doc/$driver
+install -d -m755 "$target"
+install -m644 out/server/{libEGL.so.1,libgbm.so.1,kms.so,clean.so,node.so} "$target/"
+echo 1 >"$target/abi"
+(cd "$target";sha256sum clean.so kms.so libEGL.so.1 libgbm.so.1 node.so >driver.sha256)
+install -m644 "$s"/{head.c,gbmshim.c,lab-log.h} kit/{gbm.c,node.c,login/clean.c} \
+    kit/stock/{panel-gbm.c,panel-egl.h,kms.c,build} "$doc"
+echo 'Local L540x session-specific driver adapters. Requires an existing user B250 kit.' >"$doc/copyright"
+finish "$driver" 'libc6 (>= 2.36), libdrm2 (>= 2.4.114), libwayland-server0, libffi8' \
+       'L540x B250 private EGL, GBM and KMS driver integration (ABI 1)'
+
+root=$base/$session
+target=$root/usr/lib/l540x-plasma
+doc=$root/usr/share/doc/$session
+install -d -m755 "$target"/{bin,share/applications,share/kwin,rt} "$root/usr/"{bin,share/wayland-sessions}
+install -m644 kit/login/{required.sha256,firefox.sha256,status.py,browser-env} out/runtime.sha256 "$target/"
+install -m755 kit/login/{session.py,wrap,observe,gpu,firefox,inner} "$target/"
+for n in kwin_wayland Xwayland ksmserver plasmashell dolphin konsole kcalc kwrite systemsettings krunner spectacle;do
+    ln -s ../wrap "$target/bin/$n"
+done
+ln -s ../lib/l540x-plasma/gpu "$root/usr/bin/l540x-gpu"
+ln -s ../lib/l540x-plasma/session.py "$root/usr/bin/l540x-plasma"
+install -m644 kit/login/l540x-plasma.desktop "$root/usr/share/wayland-sessions/"
+install -m644 kit/login/firefox.desktop "$target/share/applications/l540x-firefox.desktop"
+install -m644 kit/stock/kwinrc "$target/share/kwin/kwinrc"
+cp -aL out/rt/. "$target/rt/"
+(cd "$target";sha256sum required.sha256 wrap session.py status.py observe gpu firefox inner browser-env firefox.sha256 runtime.sha256 share/applications/l540x-firefox.desktop share/kwin/kwinrc >files.sha256)
+install -m644 out/libc/usr/share/doc/libc6/copyright "$doc/copyright.glibc"
+cat >"$doc/copyright" <<'EOF'
+Local integration with a separately provisioned driver kit.
+Private Firefox-only Debian glibc 2.41-12+deb13u6, see copyright.glibc.
+No KWin, Firefox or Huawei redistributables in this package.
+EOF
+install -m644 kit/stock/README.md "$doc/README.md"
+while read -r pkg;do [[ $pkg =~ ^[a-z0-9+.-]+$ ]];done <kit/install-packages
+deps=$(grep -vx kwin-wayland kit/install-packages|paste -sd, |sed 's/,/, /g')
+deps+=", kwin-wayland (>= 4:5.27.5), kwin-wayland (<< 4:5.28~), kwin-common (>= 4:5.27.5), kwin-common (<< 4:5.28~)"
+deps+=", $driver (>= $v), $driver (<< 0.3~), lightdm, libvulkan1, xdg-dbus-proxy, libffi8, libdrm2, libwayland-egl1"
+finish "$session" "$deps" 'L540x Plasma login with the Debian KWin Wayland packages'

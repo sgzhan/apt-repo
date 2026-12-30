@@ -1,0 +1,21 @@
+#!/bin/bash
+# The driver launcher calls this inside the existing bubblewrap environment.
+set -euo pipefail
+umask 077
+[[ $UID -gt 0 && $HOME == /work && $PWD == /work && -S /work/runtime/lab &&
+   -c /dev/hvgr0 && ! -e /dev/input && ! -e /dev/dri/card0 && ! -e /dev/vcodec_vdec &&
+   ! -e ff/user.js && ! -L ff/user.js && ! -v DISPLAY && ! -v XAUTHORITY &&
+   -n ${MOZ_DEFAULT_PREFS:-} &&
+   $(getconf GNU_LIBC_VERSION) == 'glibc 2.41' ]]
+if [[ ${L540_VP9_MODE:-} != browser ]];then
+    # Software reference only, launched inside the disposable experiment.
+    [[ ! -v L540_VP9_MODE && -f /kit/runner.py && ! -e /run/l540-vp9/decode0 &&
+       ! -e /usr/lib/l540stream_drv_video.so && ! -v LIBVA_DRIVER_NAME ]]
+fi
+grep -Eq '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+grep -Eq '^Seccomp:[[:space:]]*2$' /proc/self/status
+mkdir -p -m700 .config
+printf '%s\n' 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >.config/user-dirs.dirs
+export MOZ_ENABLE_WAYLAND=1 LAB_FIREFOX=1 LAB_LINEAR=1 LAB_PRIME=1
+export LD_PRELOAD=libffi.so.8 LD_LIBRARY_PATH=/kit/gpu:/kit/libs
+exec /kit/browser/usr/lib/firefox-esr/firefox-esr -no-remote -profile /work/ff "$@"

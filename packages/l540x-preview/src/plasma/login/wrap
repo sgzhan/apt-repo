@@ -1,0 +1,118 @@
+#!/bin/bash
+# Invoked only inside the L540x Plasma session. Never in /etc/environment.
+set -euo pipefail
+umask 077
+L=/usr/lib/l540x-plasma
+R=${L540X_RUN:-}
+[[ $UID -gt 0 && $EUID == "$UID" && ${XDG_SESSION_TYPE:-} == wayland && -n $R &&
+   $R == "$XDG_RUNTIME_DIR"/l540x.???????? && -d $R && -O $R && ! -L $R &&
+   -d $R/gpu && -O $R/gpu && -f $R/ready && -O $R/ready && ! -L $R/ready ]]
+[[ -n ${L540X_LOG:-} && $L540X_LOG == "$HOME"/.local/state/l540x-plasma/run.???????? &&
+   -d $L540X_LOG && -O $L540X_LOG && ! -L $L540X_LOG ]]
+unset LD_PRELOAD LD_LIBRARY_PATH LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+unset LAB_TRACE LAB_PRIME LAB_EGL_LOG LAB_FIREFOX L540X_PANEL_DRIVER L540X_PANEL
+server=$L/server
+if [[ ! -e $L/kwin ]];then
+    server=$L/driver
+    [[ -s $server/driver.sha256 && -f $server/kms.so && -x /usr/bin/kwin_wayland ]]
+fi
+name=${0##*/}
+# Require the cookie created by the standard KDE wrapper, including on retries.
+auth()
+{
+    local field=$1
+    shift
+    while (( $# > 1 ));do
+        if [[ $1 == "$field" ]];then
+            [[ -f $2 && -O $2 && -s $2 && ! -L $2 && $(stat -c %a -- "$2") == 600 ]]
+            return
+        fi
+        shift
+    done
+    return 1
+}
+case $name in
+    kwin_wayland)
+        exec >>"$L540X_LOG/kwin.log" 2>&1
+        # startplasma can reimport this variable from the user's service
+        # manager. QGtk3Theme calls gtk_init before KWin can dispatch its
+        # socket. Clear it in the compositor process at the final exec.
+        if [[ ${QT_QPA_PLATFORMTHEME:-} == gtk3 ]];then
+            echo 'L540 KWin: removed inherited gtk3 theme before Qt initialization'
+        fi
+        unset QT_QPA_PLATFORMTHEME
+        echo 'L540 KWin: starting standalone compositor'
+        [[ ${KWIN_RESTART_COUNT:-0} == 0 ]] || { echo 'KWin stopped, returning to the greeter';exit 0; }
+        [[ $1 == --wayland-fd && $2 =~ ^[0-9]+$ && -S /proc/self/fd/$2 ]]
+        auth --xwayland-xauthority "$@" || { echo 'KWin requires Xauthority';exit 1; }
+        export L540_KWIN_NODE=1 LAB_LINEAR=1 KWIN_COMPOSE=O2ES
+        export GLOG_minloglevel=2
+        export KWIN_DRM_DEVICES=/dev/dri/card0 KWIN_FORCE_SW_CURSOR=1 KWIN_DRM_USE_MODIFIERS=0
+        export KWIN_USE_PARTIAL_UPDATE=0 KWIN_USE_BUFFER_AGE=0 KWIN_DRM_PREFER_COLOR_DEPTH=24
+        export KWIN_DRM_NO_DIRECT_SCANOUT=1
+        if [[ $server == "$L/driver" ]];then
+            # Defaults for this compositor only. An explicit setting in the
+            # user's kwinrc still wins. Do not export these from startplasma.
+            if [[ ! -e /run/l540x-stock-effects && ! -L /run/l540x-stock-effects ]];then
+                export XDG_CONFIG_DIRS=$L/share/kwin:${XDG_CONFIG_DIRS:-/etc/xdg}
+                echo "L540 KWin: lightweight window effect defaults"
+            fi
+            # Full repaint is faster on this panel. Preservation remains a
+            # separate opt-in for isolated comparisons, never a guessed age.
+            export L540X_PANEL_RETAIN=0
+            if [[ -f /run/l540x-retain-panel && ! -L /run/l540x-retain-panel &&
+                  ! -e /run/l540x-full-repaint && ! -L /run/l540x-full-repaint ]];then
+                export KWIN_USE_BUFFER_AGE=1 L540X_PANEL_RETAIN=1
+            fi
+            echo "L540 KWin: panel retention requested=$L540X_PANEL_RETAIN"
+            # KWin still decides occlusion, opacity, cursor and test-only
+            # commits. This driver admits one checked linear AR24 layout.
+            # A temporary root-owned /run switch keeps the compositor path
+            # available at login without editing any desktop preferences.
+            if [[ ! -e /run/l540x-compose-only ]];then
+                export KWIN_DRM_NO_DIRECT_SCANOUT=0
+            fi
+            echo "L540 KWin: KWIN_DRM_NO_DIRECT_SCANOUT=$KWIN_DRM_NO_DIRECT_SCANOUT"
+            # Debian's file capabilities suppress the session driver on a direct exec.
+            [[ -f $R/kwin_wayland && -x $R/kwin_wayland && -O $R/kwin_wayland && ! -L $R/kwin_wayland ]]
+            cmp -s /usr/bin/kwin_wayland "$R/kwin_wayland" || { echo 'KWin changed during login'; exit 1; }
+            export LD_LIBRARY_PATH=$server:$R/qt:$R/gpu L540X_PANEL_DRIVER=1
+            export LD_PRELOAD=libffi.so.8:$server/kms.so:$server/libgbm.so.1:$server/libEGL.so.1:$server/node.so:$server/clean.so
+            exec "$R/kwin_wayland" "$@"
+        fi
+        # Only the historical fixture and 0.1.x build contain this directory.
+        export L540X_PANEL=1 LD_LIBRARY_PATH=$L/kwin:$server:$R/qt:$R/gpu
+        export LD_PRELOAD=libffi.so.8:$server/node.so:$server/clean.so
+        exec "$L/kwin/kwin_wayland" "$@"
+        ;;
+    ksmserver)
+        # Debian's session manager always initializes Qt with xcb, even in
+        # a Wayland session. It does not draw the desktop.
+        export QT_XCB_GL_INTEGRATION=none
+        exec /usr/bin/ksmserver "$@"
+        ;;
+    Xwayland)
+        exec >>"$L540X_LOG/xwayland.log" 2>&1
+        [[ ${WAYLAND_SOCKET:-} =~ ^[0-9]+$ && -S /proc/self/fd/$WAYLAND_SOCKET ]]
+        auth -auth "$@" || { echo 'Xwayland requires Xauthority';exit 1; }
+        unset WAYLAND_DISPLAY DISPLAY
+        export LD_LIBRARY_PATH=$R/x:$server:$R/gpu LD_PRELOAD=libffi.so.8:$server/clean.so
+        exec /usr/bin/Xwayland "$@" -nolisten tcp -verbose 3
+        ;;
+    plasmashell|dolphin|konsole|kcalc|kwrite|systemsettings|krunner|spectacle)
+        # The Wayland compositor already supplies the output scale. A late
+        # X11-wide QT_SCALE_FACTOR=2 would halve the logical work area again.
+        # Only change our wrapped Wayland GUI processes, not Xwayland or KWin.
+        unset QT_SCALE_FACTOR QT_SCREEN_SCALE_FACTORS QT_AUTO_SCREEN_SCALE_FACTOR
+        unset QT_FONT_DPI QT_STYLE_OVERRIDE QT_QPA_PLATFORMTHEME
+        if [[ $name == plasmashell ]];then
+            exec >>"$L540X_LOG/plasma.log" 2>&1
+            export QSG_INFO=1
+        fi
+        export LAB_LINEAR=1 LAB_PRIME=1 QT_QPA_PLATFORM=wayland-egl
+        export LD_LIBRARY_PATH=$R/client:$R/qt:$R/gpu
+        export LD_PRELOAD=libffi.so.8:libwayland-egl.so.1:$R/client/libEGL.so.1:$server/clean.so
+        exec "/usr/bin/$name" "$@"
+        ;;
+    *) exit 2 ;;
+esac

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-bs1ZZNC94pcVEetagY+DU2Zy/obPj2Bn/3PEvOhS3y0='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>YouTube 定点播放 · L540x</title>
+<style>
+:root{font:16px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;color:#182b32;background:#eff4f3;--teal:#00685c;--gray:#4b626b;--line:#cedbd9;--ice:#e1f4ee}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;align-items:center;padding:20px 16px}
+main{width:min(100%,710px);min-width:0;margin:auto;background:#fff;border:1px solid #d9e3e2;border-radius:22px;box-shadow:0 15px 60px #152e350b}
+header,.body,footer{padding:22px 32px}
+header{display:flex;align-items:center;gap:14px;border-bottom:1px solid #e5ebea}
+.icon{display:grid;place-items:center;background:#123d39;color:#8ce3c0;width:42px;height:42px;border-radius:13px;flex-shrink:0}
+svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+h1,p{margin:0}
+h1{font-size:1.37rem;letter-spacing:-.03em}
+.tag{margin-left:auto;color:var(--teal);font-size:13px;background:var(--ice);border-radius:20px;padding:4px 12px;white-space:nowrap;font-weight:600}
+.body{display:grid;gap:16px}
+label{font-size:14px;font-weight:600}
+p,.note{color:var(--gray);font-size:14px}
+input,button,a{font:inherit;color:inherit}
+input[type=text]{background:#fff;border:1px solid var(--line);border-radius:10px;height:44px;padding:0 13px;width:100%;min-width:0}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #208977;outline-offset:3px}
+input::placeholder{color:#77898c}
+.url{display:grid;gap:7px}
+input[aria-invalid=true]{border-color:#c33933}
+button,a{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 17px;border-radius:10px;cursor:pointer;text-decoration:none;font-size:15px;font-weight:600;white-space:nowrap}
+button{background:#fff;border:1px solid var(--line)}
+button:hover{background:#edf5f3}
+a{color:white;background:var(--teal);border:1px solid transparent}
+a:hover{background:#004f46}
+a[aria-disabled=true]{background:#c7d3d1;color:#3d5651;cursor:default;pointer-events:none}
+a svg{width:16px;height:16px}
+.clock{border-radius:15px;background:#f2f7f6;padding:18px 20px 12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.time,#limit,.edge,#link{font-variant-numeric:tabular-nums}
+.time{font:600 clamp(29px,6.3vw,42px)/1.15 ui-monospace,monospace;letter-spacing:.02em;color:#073d37}
+#time{height:54px;padding:0 5px;text-align:center;background:transparent;border-color:transparent;max-width:278px}
+#time:hover,#time:focus{border-color:var(--line);background:white}
+#time[aria-invalid=true]{border-color:#c33933}
+#limit{font:14px ui-monospace,monospace;width:100px;height:32px;text-align:center;padding:0}
+.tail{display:flex;align-items:center;gap:9px;font-weight:400;color:var(--gray)}
+.controls{margin:12px 0 9px}
+.controls button{font-size:14px;padding:7px 13px;min-width:76px;color:#075e56}
+input[type=range]{display:block;accent-color:var(--teal);height:25px;width:100%;margin:0;cursor:pointer}
+.edge{color:var(--gray);font-size:12px;line-height:1.4}
+footer{border-top:1px solid #e5ebea;background:#fafcfb;border-radius:0 0 22px 22px;padding-block:17px}
+footer p{font-size:13px}
+.actions{display:flex;gap:12px;align-items:center;justify-content:space-between}
+#message{font-size:14px;color:var(--gray)}
+#message.error{color:#a92d29}
+#message.ok{color:var(--teal)}
+@media(max-width:580px){
+ body{padding:12px}
+ header,.body,footer{padding:18px}
+ .icon{width:36px;height:36px}
+ h1{font-size:1.12rem}
+ .tag{font-size:12px;padding:3px 8px}
+ .clock{padding:14px}
+ .controls{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ #time{grid-row:1;grid-column:1/-1;justify-self:center}
+ .actions{flex-direction:column;align-items:stretch}
+ .tail{font-size:12px;gap:6px}
+ #limit{width:85px}
+}
+@media(max-width:350px){.tag{display:none}}
+</style>
+<main>
+<header><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/><path d="m10 8 6 4-6 4Z" fill="currentColor" stroke="none"/></svg></span><h1>YouTube 定点播放</h1><span class="tag">本地工具</span></header>
+<div class="body">
+<p>长视频拖动后卡住时，可以从指定时间重新打开。播放后可在画质菜单里选择 2160p。</p>
+<div class="url"><label for="link">视频链接</label>
+<input type="text" id="link" placeholder="粘贴 YouTube 视频或分享链接" autocomplete="off" spellcheck="false" maxlength="3072" dir="ltr"></div>
+<div class="clock">
+<div class="row"><label for="time">开始时间</label><label class="tail" for="limit">滑条终点<input type="text" id="limit" value="01:00:00" maxlength="8" autocomplete="off" spellcheck="false"></label></div>
+<div class="row controls"><button id="back" type="button" aria-label="后退十秒">− 10 秒</button>
+<input type="text" id="time" class="time" value="00:00:00" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="hint">
+<button id="forward" type="button" aria-label="前进十秒">+ 10 秒</button></div>
+<input type="range" id="scrub" aria-label="拖动选择播放起点" min="0" max="3600" step="1" value="0">
+<div class="row edge"><span>00:00:00</span><span id="end">01:00:00</span></div>
+</div>
+<div class="actions"><span id="message" role="status" aria-live="polite"></span>
+<a id="open" target="_blank" rel="noreferrer noopener" aria-disabled="true">在新标签页打开 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M6 5h9v9"/></svg></a></div>
+</div>
+<footer><p id="hint">支持时分秒或总秒数，可按片长调整滑条终点。仅在打开时传递视频编号和起点。</p></footer>
+</main>
+<script>
+"use strict";
+const byId = name => document.getElementById(name);
+const link=byId("link"), time=byId("time"), limit=byId("limit"), bar=byId("scrub");
+const message=byId("message"), go=byId("open");
+const max=99*3600+3599;
+const clock=n=>[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,"0")).join(":");
+function seconds(raw) {
+    const s=raw.trim().replaceAll("：",":");
+    if(!/^(?:[0-9]{1,6}|[0-9]{1,2}(?::[0-5]?[0-9]){1,2})$/.test(s))return -1;
+    const t=s.split(":").reduce((v,i)=>60*v+Number(i),0);
+    return t<=max?t:-1;
+}
+function readLink(raw) {
+    let u;
+    try { u=new URL(raw.trim()); } catch { return null; }
+    if(u.protocol!=="https:"||u.username||u.password||u.port) return null;
+    let id="";
+    if(u.hostname==="youtu.be") id=u.pathname.slice(1);
+    if(["youtube.com","www.youtube.com","m.youtube.com"].includes(u.hostname)&&
+       u.pathname==="/watch"&&u.searchParams.getAll("v").length===1) id=u.searchParams.get("v");
+    if(!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
+    const stamp=u.searchParams.get("t") ?? u.searchParams.get("start") ?? "";
+    const m=stamp.match(/^(?:(\d{1,2})h)?(?:(\d{1,4})m)?(?:(\d{1,6})s)?$/);
+    const n=m&&stamp ? Number(m[1]||0)*3600+Number(m[2]||0)*60+Number(m[3]||0) : seconds(stamp);
+    return {id,t:n<=max?n:-1};
+}
+function update(origin) {
+    const video=readLink(link.value);
+    if(origin===link && video && video.t>=0) time.value=clock(video.t);
+    if(origin===bar)time.value=clock(Number(bar.value));
+    let t=seconds(time.value),stop=seconds(limit.value);
+    if(t>=0&&stop>0&&t>stop){
+        if(origin===limit){t=stop;time.value=clock(t);}
+        else {stop=Math.min(max,Math.ceil(t/3600)*3600);limit.value=clock(stop);}
+    }
+    if(stop>0){bar.max=String(stop);byId("end").textContent=clock(stop);}
+    if(t>=0){bar.value=String(t);bar.setAttribute("aria-valuetext",clock(t));}
+    for(const [el,bad] of [[link,!!link.value&&!video],[limit,stop<=0],[time,t<0]])
+        el.setAttribute("aria-invalid",String(bad));
+    const why=stop<=0?"请设置大于零的滑条终点":t<0?"请检查时间，例如 00:16:28":
+        !video?(link.value?"请使用有效的 YouTube 或 youtu.be 链接":"请先粘贴视频链接"):"";
+    go.setAttribute("aria-disabled",String(!!why));
+    if(why) go.removeAttribute("href");
+    else go.href="https://www.youtube.com/watch?v="+video.id+"&t="+t+"s";
+    message.className=why?(link.value||t<0||stop<=0?"error":""):"ok";
+    message.textContent=why||"将从 "+clock(t)+" 开始";
+}
+for(const el of [link,time,bar])el.addEventListener("input",()=>update(el));
+for(const el of [time,limit]){
+    el.addEventListener("focus",()=>el.select());
+    el.addEventListener("blur",()=>{
+        const t=seconds(el.value);
+        if(t>=0)el.value=clock(t);
+        update(el);
+    });
+    el.addEventListener("keydown",e=>{if(e.key==="Enter")el.blur();});
+}
+limit.addEventListener("input",()=>{go.removeAttribute("href");go.setAttribute("aria-disabled","true");message.textContent="回车或点按其他位置确认终点";});
+for(const [name,step] of [["back",-10],["forward",10]])
+    byId(name).addEventListener("click",()=>{
+        const n=seconds(time.value);
+        if(n<0)return;
+        time.value=clock(Math.min(max,Math.max(0,n+step)));
+        update(time);
+    });
+update();
+</script>
+</html>

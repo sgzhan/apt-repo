@@ -1,0 +1,222 @@
+#!/bin/bash
+# Opt-in, independent daily Firefox ESR. Run as the Plasma user, never as root.
+set -euo pipefail
+umask 077
+ulimit -c 0
+[[ $UID -gt 0 && $UID == "$EUID" && $HOME == /* ]]
+D=$HOME/.local/opt/l540x-vulkan
+K=$D/wayland-lab
+F=$K/video/vp9
+bundled=0
+self=$(realpath -e "${BASH_SOURCE[0]}")
+if [[ $self == */usr/lib/l540x-vdec/live/firefox ]];then
+    F=${self%/live/firefox}
+    bundled=1
+    video_clock=timer60
+    if [[ ${1:-} == --native-vsync ]];then
+        video_clock=native
+        shift
+        [[ ${1:-} != --status && ${1:-} != --watch ]]
+    fi
+    [[ $F == /usr/lib/l540x-vdec || -O $F ]]
+    [[ ( $# -le 1 && ( $# == 0 || $1 == --status || $1 == --watch ||
+                       $1 == --timing || $1 == --check ) ) ||
+       ( ${1:-} == --tcp && ( $# == 1 || ( $# == 2 && ( $2 == --timing || $2 == --check ) ) ) ) ]]
+    case "${1:-}" in
+        --status|--watch) ;;
+        *) set -- --runtime-vp9 "$@" ;;
+    esac
+fi
+cd -- "$F"
+[[ $PWD == "$(pwd -P)" && ! -L live && ! -L out && ! -L out/live ]]
+if ((bundled));then
+    sha256sum --quiet -c files.sha256
+else
+    [[ -O "$F" && -O live ]]
+fi
+if [[ $# == 1 && ( $1 == --status || $1 == --watch ) ]];then
+    [[ ${XDG_SESSION_TYPE:-} == wayland && ${L540X_RUN:-} == /run/user/"$UID"/l540x.???????? ]]
+    exec /usr/bin/python3 -I live/status.py "$1"
+fi
+kind=vdec
+mode=app
+policy=auto
+suffix=
+if [[ ${1:-} == --runtime-vp9 ]];then
+    policy=runtime
+    suffix=-runtime
+    shift
+elif [[ ${1:-} == --vp9 ]];then
+    # The VP9 profile is opt-in: AV1-only sites still work in the normal one.
+    policy=paced
+    suffix=-vp9
+    shift
+fi
+transport=default
+if [[ ${1:-} == --tcp ]];then
+    [[ $policy == runtime && ( $# == 1 || ( $# == 2 && ( $2 == --check || $2 == --timing ) ) ) ]]
+    transport=tcp
+    shift
+fi
+timing=0
+if [[ ${1:-} == --timing ]];then
+    [[ ( $policy == paced || $policy == runtime ) && -f live/timing.py && ( $bundled == 1 || -O live/timing.py ) && ! -L live/timing.py ]]
+    timing=1
+    shift
+fi
+page=()
+if [[ ${1:-} == --jump ]];then
+    page=(file:///kit/jump.html)
+    shift
+fi
+check=0
+if [[ $# == 1 && $1 == --check ]];then
+    check=1
+    w=$(mktemp -d /dev/shm/l540-vp9.XXXXXXXX)
+else
+    [[ $# == 0 && $XDG_SESSION_TYPE == wayland && $XDG_RUNTIME_DIR == /run/user/"$UID" &&
+       $WAYLAND_DISPLAY =~ ^wayland-[0-9]+$ && $L540X_RUN == "$XDG_RUNTIME_DIR"/l540x.???????? &&
+       -O $L540X_RUN/ready && -f $L540X_RUN/ready && ! -L $L540X_RUN ]]
+    w=$(mktemp -d "$L540X_RUN/vdec.XXXXXXXX")
+fi
+proxy=
+finish() {
+    if [[ -n $proxy ]];then kill -TERM "$proxy" 2>/dev/null || :;wait "$proxy" || :;fi
+    if declare -F stop_workers >/dev/null;then stop_workers;fi
+    [[ -O $w && ! -L $w ]] || return
+    local f dir
+    for f in "$w"/{inner,bus,display,lane[012].log,lane[012]/decode};do
+        if [[ -S $f || -f $f ]];then unlink "$f" || :;fi
+    done
+    for dir in "$w"/{lane[012],profile,downloads};do
+        if [[ -d $dir && ! -L $dir ]];then rmdir "$dir" || :;fi
+    done
+    rmdir "$w" || :
+}
+trap finish EXIT
+if ((check));then
+    socket=$w/display
+    # Unconnected socket. The version check has no way to reach a live screen.
+    python3 -I -c 'import socket,sys;socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$socket"
+    profile=$w/profile
+    downloads=$w/downloads
+else
+    socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+    profile=$HOME/.local/share/l540x-plasma/firefox-vdec$suffix
+    downloads=$HOME/Downloads/L540x-Firefox-VDEC$suffix
+fi
+for dir in "$profile" "$downloads";do
+    [[ ! -L $dir ]]
+    mkdir -pm700 "$dir"
+    [[ -O $dir && $(realpath "$dir") == "$dir" && $(stat -c %a "$dir") == 700 ]]
+done
+if [[ $policy == runtime && ( -e $profile/user.js || -L $profile/user.js ) ]];then
+    echo 'Existing user.js in the dedicated runtime profile. Stopping without modifying it.' >&2
+    exit 2
+fi
+source live/browser
+if ((check));then
+    # Check the installed package's own manifest, then verify that the
+    # sandbox actually runs those same two files. Normal launches are unchanged.
+    package=$(/usr/bin/dpkg-query -W -f='${Package} ${Version} ${Architecture} ${db:Status-Status}' firefox-esr)
+    [[ $package == 'firefox-esr '*" arm64 installed" ]]
+    (
+        cd /
+        /usr/bin/dpkg-query --control-show firefox-esr md5sums |
+            /usr/bin/awk '
+              NF==2 && length($1)==32 && $1 ~ /^[0-9a-f]+$/ &&
+              ($2=="usr/lib/firefox-esr/firefox-esr" || $2=="usr/lib/firefox-esr/libxul.so") {
+                  print $1 "  " $2
+                  found[$2]++
+              }
+              END { if (found["usr/lib/firefox-esr/firefox-esr"]!=1 ||
+                        found["usr/lib/firefox-esr/libxul.so"]!=1) exit 1 }' |
+            /usr/bin/md5sum --check --quiet -
+    )
+    if [[ $policy == runtime ]];then
+        [[ $defaults == *'pref("dom.ipc.forkserver.enable",false);'* &&
+           $defaults == *'pref("gfx.webrender.max-partial-present-rects",0);'* &&
+           $defaults == *'pref("gfx.webrender.allow-partial-present-buffer-age",false);'* &&
+           $defaults == *'pref("media.ffmpeg.disable-software-fallback",true);'* ]]
+        if ((bundled));then
+            if [[ $video_clock == timer60 ]];then
+                [[ $defaults == *'pref("widget.wayland.vsync.enabled",false);'* &&
+                   $defaults == *'pref("layout.frame_rate",60);'* &&
+                   $defaults == *'pref("media.video-queue.hw-accel-size",4);'* ]]
+            else
+                [[ $video_clock == native && $defaults != *widget.wayland.vsync.enabled* &&
+                   $defaults != *layout.frame_rate* && $defaults != *media.video-queue.hw-accel-size* ]]
+            fi
+            echo "Private Firefox frame clock: $video_clock"
+        fi
+        if [[ $transport == tcp ]];then
+            [[ $defaults == *'pref("network.http.http3.enable",false);'* ]]
+        else
+            [[ $defaults != *'network.http.http3.enable'* ]]
+        fi
+        if grep -Eq 'user_pref\(|>.*user\.js' "$w/inner";then exit 1;fi
+    elif [[ $policy == paced ]];then
+        grep -Fxq 'user_pref("media.av1.enabled",false);' "$w/inner"
+        grep -Fxq 'user_pref("media.suspend-background-video.delay-ms",60000);' "$w/inner"
+        grep -Fxq 'user_pref("media.ffmpeg.disable-software-fallback",true);' "$w/inner"
+        grep -Fxq 'user_pref("browser.tabs.hoverPreview.showThumbnails",false);' "$w/inner"
+        if grep -Eq 'browser\.tabs\.(hoverPreview\.enabled|remote\.warmup)' "$w/inner";then exit 1;fi
+    elif grep -Eq 'browser\.tabs\.hoverPreview|media\.(av1\.enabled|ffmpeg\.disable-software-fallback|suspend-background-video)' "$w/inner";then
+        exit 1
+    fi
+    b+=(--unshare-net --tmpfs /work/ff --tmpfs /work/Downloads)
+    "${b[@]}" /bin/bash -ec '
+        [[ ! -e /home && ! -e /dev/vcodec_vdec && ! -e /dev/dri/card0 && ! -e /dev/input &&
+           ! -e /run/l540-web && ! -e /kit/runner.py && ! -v MOZ_LOG && -c /dev/hvgr0 ]]
+        for i in 0 1 2;do test -S "/run/l540-vp9/decode$i";done
+        [[ -f /kit/jump.html && ! -w /kit/jump.html ]]
+        for name in firefox-esr libxul.so;do
+            [[ /kit/browser/usr/lib/firefox-esr/$name -ef /usr/lib/firefox-esr/$name &&
+               ! -w /kit/browser/usr/lib/firefox-esr/$name ]]
+        done
+        /bin/bash /kit/inner --version
+        if [[ -n ${MOZ_DEFAULT_PREFS:-} ]];then
+            [[ ! -e ff/user.js && ! -L ff/user.js ]]
+            if grep -Eq "marionette|security.sandbox|network.proxy|media.autoplay" <<<"$MOZ_DEFAULT_PREFS";then exit 5;fi
+            /bin/bash /kit/inner --version >/dev/null
+            [[ ! -e ff/user.js && ! -L ff/user.js ]]
+            echo "Runtime defaults, no user.js created"
+            exit 0
+        fi
+        grep -Fxq "user_pref(\"dom.ipc.forkserver.enable\",false);" ff/user.js
+        if grep -Eq "marionette|security.sandbox|network.proxy|media.autoplay" ff/user.js;then exit 5;fi
+        # Simulate a relaunch with a user-managed setting in this tmpfs only.
+        echo "// second launch" >>ff/user.js
+        sha256sum ff/user.js >/work/check
+        /bin/bash /kit/inner --version >/dev/null
+        sha256sum -c --quiet /work/check
+    ' 9<"$K/desktop/bin/firefox.bpf"
+    printf 'Debian %s\n' "$package"
+    echo 'Package manifest and read-only Firefox / libxul mounts OK'
+    echo "Private launcher and decoder sockets OK"
+    exit
+fi
+if [[ -S $XDG_RUNTIME_DIR/pulse/native && -O $XDG_RUNTIME_DIR/pulse/native ]];then
+    b+=(--ro-bind "$XDG_RUNTIME_DIR/pulse/native" /audio/native --setenv PULSE_SERVER unix:/audio/native)
+fi
+if [[ -S $XDG_RUNTIME_DIR/bus && -O $XDG_RUNTIME_DIR/bus && -x /usr/bin/xdg-dbus-proxy ]];then
+    /usr/bin/xdg-dbus-proxy "unix:path=$XDG_RUNTIME_DIR/bus" "$w/bus" --filter \
+        --talk=org.freedesktop.portal.Fcitx --talk=org.fcitx.Fcitx5 --talk=org.freedesktop.Notifications &
+    proxy=$!
+    for i in {1..20};do [[ ! -S $w/bus ]] || break; sleep .05;done
+    [[ -S $w/bus && -O $w/bus ]] && kill -0 "$proxy"
+    b+=(--ro-bind "$w/bus" /work/runtime/bus --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/work/runtime/bus)
+    if [[ ${GTK_IM_MODULE:-} == fcitx* ]];then b+=(--setenv GTK_IM_MODULE fcitx);fi
+    launch=(/bin/bash /kit/inner)
+else
+    launch=(/usr/bin/dbus-run-session -- /bin/bash /kit/inner)
+fi
+if ((timing));then
+    # The anonymous pipe is the only route for debug messages. Keep both
+    # ordinary launches and the persistent VP9 profile free of logging prefs.
+    b+=(--setenv MOZ_LOG FFmpegVideo:5,MediaFormatReader:4,MediaDecoder:4)
+    "${b[@]}" "${launch[@]}" "${page[@]}" 9<"$K/desktop/bin/firefox.bpf" 2>&1 |
+        /usr/bin/python3 -IB live/timing.py
+else
+    "${b[@]}" "${launch[@]}" "${page[@]}" 9<"$K/desktop/bin/firefox.bpf"
+fi

@@ -1,0 +1,59 @@
+#!/bin/bash
+# Build the optional VP9 driver on top of the validated Debian Plasma session.
+# The source tree and previously compiled, checked VDEC objects are inputs.
+# Do not bundle ESR, the user's Vulkan repository or UOS redistributables.
+set -euo pipefail
+umask 077
+export LC_ALL=C.UTF-8 SOURCE_DATE_EPOCH=1798506000
+[[ $UID -gt 0 && $(dpkg --print-architecture) == arm64 && -O . && -O out && ! -L out ]]
+src=$(realpath -e "${SRC:-$PWD/src}/video")
+ref=$(realpath -e "${VDEC_BUILD:-$K/video/vp9}")
+v=0.2.0-6
+name=l540x-vdec-driver
+cmp "$src/uos.sha256" "$K/video/uos.sha256"
+(cd "$K/video/vendor";sha256sum -c --quiet "$src/uos.sha256")
+# Enforce an exact match between the driver sources we distribute and
+# the object-tree manifest, not just the presence of the three objects.
+(cd "$ref";sha256sum -c --quiet out/live/build.sha256)
+(cd "$src/vp9";grep -v '  out/' "$ref/out/live/build.sha256" |sha256sum --quiet -c -)
+awk '/  out\/live\// {print $2}' "$ref/out/live/build.sha256" |
+    cmp - <(printf '%s\n' out/live/{decoder,l540stream_drv_video.so,l540-rdd-GL.so})
+stage=$(mktemp -d out/vdec.XXXXXXXX)
+root=$stage/$name
+target=$root/usr/lib/l540x-vdec
+doc=$root/usr/share/doc/$name
+install -d -m755 "$root"/{DEBIAN,usr/bin} "$target"/{live,out/live} "$doc"
+install -m644 "$src"/uos.sha256 "$target/"
+install -m644 "$src"/vp9/live/{browser,workers,runtime-inner,jump.html,status.py,timing.py} "$target/live/"
+install -m755 "$src/vp9/live/firefox" "$target/live/"
+install -m755 "$ref/out/live/decoder" "$target/out/live/"
+install -m644 "$ref"/out/live/{l540stream_drv_video.so,l540-rdd-GL.so} "$target/out/live/"
+ln -s ../lib/l540x-vdec/live/firefox "$root/usr/bin/l540x-firefox-vp9"
+(cd "$target";sha256sum uos.sha256 live/* out/live/* >files.sha256)
+install -m644 kit/stock/VDEC.md "$doc/README.md"
+cat >"$doc/copyright" <<'EOF'
+L540x local driver and launch integration. No Mozilla binaries, firmware,
+user profiles or Huawei codec libraries are distributed in this package.
+EOF
+find "$root" -type d -exec chmod 755 {} +
+find "$root" -type f -exec chmod a+r,go-w {} +
+cat >"$root/DEBIAN/control" <<EOF
+Package: $name
+Version: $v
+Section: video
+Priority: optional
+Architecture: arm64
+Maintainer: L540x local build <root@localhost>
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: l540x-plasma-session (>= 0.2.0-1), l540x-plasma-session (<< 0.3~), firefox-esr, bubblewrap, python3, libseccomp2, libgstreamer-plugins-bad1.0-0, libgl1, libva2, dbus-daemon, xdg-dbus-proxy
+Description: Private L540x VA-API VP9 driver for precompiled Debian Firefox ESR
+ Enables an optional launcher and isolated decoder workers. Requires the
+ L540x lab's existing B250 user-space driver and matching codec libraries.
+ No global VA-API changes, browser modifications or maintainer scripts.
+EOF
+(cd "$root";find usr -type f -print0 |sort -z|xargs -0 md5sum >DEBIAN/md5sums)
+chmod 644 "$root/DEBIAN/"*
+python3 -IB kit/stock/audit-vdec.py "$root"
+deb=out/${name}_${v}_arm64.deb
+dpkg-deb --root-owner-group -Zxz -z4 --threads-max=2 -b "$root" "$deb"
+sha256sum "$deb"

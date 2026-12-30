@@ -1,0 +1,72 @@
+#!/bin/bash
+# Create an opt-in suite in an empty path within an existing output tree.
+# Never overwrite stable or create a key. Caller must supply a signing identity.
+set -euo pipefail
+umask 022
+export LC_ALL=C.UTF-8
+[[ ( $# == 3 || $# == 4 ) && ${SIGNER:-} =~ ^[A-Fa-f0-9]{40}$ && -d ${GNUPGHOME:-} ]]
+site=$(realpath -e "$1")
+driver=$(realpath -e "$2")
+session=$(realpath -e "$3")
+files=("$driver" "$session")
+packages=(l540x-plasma-driver l540x-plasma-session)
+if [[ $# == 4 ]];then
+    vdec=$(realpath -e "$4")
+    files+=("$vdec")
+    packages+=(l540x-vdec-driver)
+fi
+suite=l540x-bookworm-preview
+[[ $site != / && -d $site && ! -L $site/dists && ! -L $site/pool &&
+   ! -e $site/dists/$suite && ! -L $site/dists/$suite && ! -e $site/pool/$suite && ! -L $site/pool/$suite ]]
+[[ ! -e $site/l540x-preview.gpg && ! -L $site/l540x-preview.gpg ]]
+for i in "${!files[@]}";do
+    file=${files[i]}
+    name=${packages[i]}
+    version=$(dpkg-deb -f "$file" Version)
+    [[ $version =~ ^0\.2\.[0-9]+-[1-9][0-9]*$ &&
+       $(dpkg-deb -f "$file" Package) == "$name" &&
+       $(dpkg-deb -f "$file" Architecture) == arm64 &&
+       ${file##*/} == "${name}_${version}_arm64.deb" ]]
+done
+cd "$site"
+dist=dists/$suite
+index=$dist/main/binary-arm64
+pool=pool/$suite
+mkdir -p "$pool" "$index"
+install -m644 "${files[@]}" "$pool/"
+apt-ftparchive packages "$pool" >"$index/Packages"
+[[ $(grep -c '^Package: ' "$index/Packages") == "${#packages[@]}" ]]
+for name in "${packages[@]}";do
+    [[ $(grep -Fxc "Package: $name" "$index/Packages") == 1 ]]
+done
+gzip -nc9 "$index/Packages" >"$index/Packages.gz"
+release=$(mktemp)
+trap 'unlink "$release"' EXIT
+apt-ftparchive -o APT::FTPArchive::Release::Origin=L540x-Preview \
+    -o APT::FTPArchive::Release::Label=L540x-Preview -o APT::FTPArchive::Release::Suite="$suite" \
+    -o APT::FTPArchive::Release::Codename="$suite" -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Architectures=arm64 \
+    -o APT::FTPArchive::Release::Valid-Until="$(date -Ru -d '+14 days')" \
+    release "$dist" >"$release"
+if ! grep -q '^Valid-Until: ' "$release";then
+    # Bookworm's apt-ftparchive may omit this optional field.
+    sed -i "/^Date:/a Valid-Until: $(date -Ru -d '+14 days')" "$release"
+fi
+[[ $(grep -c '^Valid-Until: ' "$release") == 1 ]]
+install -m644 "$release" "$dist/Release"
+sign_release() {
+    if [[ -n ${GPG_PASSPHRASE:-} ]];then
+        # Only the loopback file descriptor carries the passphrase, never argv.
+        printf '%s\n' "$GPG_PASSPHRASE" |
+            env -u GPG_PASSPHRASE -u GPG_PRIVATE_KEY gpg --batch --pinentry-mode loopback \
+                --passphrase-fd 0 --local-user "$SIGNER" --digest-algo SHA256 "$@"
+    else
+        env -u GPG_PRIVATE_KEY gpg --batch --local-user "$SIGNER" --digest-algo SHA256 "$@"
+    fi
+}
+sign_release --clearsign -o "$dist/InRelease" "$dist/Release"
+sign_release --armor --detach-sign -o "$dist/Release.gpg" "$dist/Release"
+chmod 644 "$dist"/{Release.gpg,InRelease}
+gpg --batch --export "$SIGNER" >"$site/l540x-preview.gpg"
+gpgv --keyring "$site/l540x-preview.gpg" "$dist/InRelease"
+gpgv --keyring "$site/l540x-preview.gpg" "$dist/Release.gpg" "$dist/Release"

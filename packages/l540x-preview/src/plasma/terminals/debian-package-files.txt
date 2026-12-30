@@ -1,0 +1,6 @@
+kwin-wayland 4:5.27.5-3 8ee7f4f040c043022d373c47ba02b80fd9edbf3d3f1e7c8d7e4d5ce54fee3ab5 usr/bin/kwin_wayland
+kwin-common 4:5.27.5-3 ed11999ea2d50ee3bdcb763a167354c9d65771d84d9b67094a1ba2cd55bb89bf usr/lib/aarch64-linux-gnu/libkwin.so.5.27.5
+plasma-workspace 4:5.27.5-2+deb12u2 5b87bc04b3ea2f86345ba1e2ecd880dc4f1afa856b44696e31b7a632ef2dc67d usr/bin/plasmashell
+xwayland 2:22.1.9-1 64dd83f38d3a9de990354cdb8b82376923e8c3b0d8d7972145c00b19ce14b12e usr/bin/Xwayland
+libqt5gui5-gles 5.15.8+dfsg-3 2b3b009dc1068054ff61d0026336cb3a9c90d476ae4248ef5bba6c9ad590ed3e usr/lib/aarch64-linux-gnu/libQt5Gui.so.5.15.8
+libqt5quick5-gles 5.15.8+dfsg-1 f739610c882ed181b76636c181e428d4f09ef2173b313530ad41eafd18177284 usr/lib/aarch64-linux-gnu/libQt5Quick.so.5.15.8
