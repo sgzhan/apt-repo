@@ -41,11 +41,17 @@ if [ -z "${DOWNLOAD_URL}" ]; then
     exit 1
 fi
 
-FILENAME="$(basename "${DOWNLOAD_URL}")"
-DEST_FILE="${OUT_DIR}/${FILENAME}"
+TMP_FILE="$(mktemp)"
+trap 'rm -f "${TMP_FILE}"' EXIT
 
 echo "==> Downloading ${DOWNLOAD_URL}"
-curl -fL --retry 3 --retry-delay 2 -o "${DEST_FILE}" "${DOWNLOAD_URL}"
+curl -fL --retry 3 --retry-delay 2 -o "${TMP_FILE}" "${DOWNLOAD_URL}"
+
+PKG_VER="$(dpkg-deb -f "${TMP_FILE}" Version)"
+PKG_ARCH="$(dpkg-deb -f "${TMP_FILE}" Architecture)"
+# Rename to canonical Debian filename (*_<arch>.deb) so dpkg-scanpackages --arch picks it up
+DEST_FILE="${OUT_DIR}/ghostty_${PKG_VER}_${PKG_ARCH}.deb"
+mv "${TMP_FILE}" "${DEST_FILE}"
 
 echo "==> Verifying ${DEST_FILE}"
 dpkg-deb --info "${DEST_FILE}" | grep -E '^\s*(Package|Version|Architecture):'
