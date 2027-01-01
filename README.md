@@ -11,6 +11,7 @@
 | `eza` | [eza-community/eza](https://github.com/eza-community/eza) | 封装官方 Release 二进制 + man 手册 + bash/zsh/fish 补全 | `amd64`, `arm64` |
 | `fzf` | [junegunn/fzf](https://github.com/junegunn/fzf) | 封装官方 Release 静态二进制 | `amd64`, `arm64` |
 | `fastfetch` | [fastfetch-cli/fastfetch](https://github.com/fastfetch-cli/fastfetch) | 自动同步官方 Release `.deb` 包 | `amd64`, `arm64` |
+| `my-env` | 本仓库 `packages/my-env/` | 打包 `/etc/my/{bashrc,tmux.conf,vimrc}` 与 `/etc/profile.d/zz_my.sh`，每次修改推送自动递增版本 | `all`（同时出现在 `amd64` / `arm64`） |
 
 > **提示**：工作流使用了 GitHub 免费向**公开仓库（Public Repository）**提供的原生 ARM64 Runner（`ubuntu-24.04-arm`）。如果你的仓库设为私有（Private），GitHub 免费套餐不包含 `ubuntu-24.04-arm`，需要将仓库设为公开或改回交叉编译。
 
@@ -27,6 +28,8 @@
 │   ├── build-eza.sh                         # 拉取并封装 eza（含 man 与 shell 补全）
 │   ├── build-fzf.sh                         # 拉取并封装 fzf
 │   ├── build-fastfetch.sh                   # 拉取官方 fastfetch .deb
+│   ├── build-my-env.sh                      # 打包 packages/my-env/ 个人环境配置
+├── packages/my-env/etc/                     # 个人环境配置源码（修改推送即自动发新版）
 │   ├── build-repo.sh                        # 生成标准 APT 索引、GPG 签名与引导页
 │   └── generate-gpg-key.sh                  # 本地生成专用 GPG 密钥对
 ├── .gitattributes                           # 强制 LF 换行
@@ -88,7 +91,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/<repo
 
 # 3. 更新并安装
 sudo apt update
-sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch
+sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch my-env
 ```
 
 ### 安装后启用服务
