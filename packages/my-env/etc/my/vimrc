@@ -1,0 +1,175 @@
+sil! let g:skip_defaults_vim=1
+
+
+"some wired term cap and preference {{{1
+se nocp 
+se t_Co=256 t_EI= t_RB= t_RF= t_SI= t_te= t_ti= t_TI= t_TE= 
+se bo=all cf cul et hid hls ic indk=0{,0},o,O,e is isf-== kp=:help 
+se ls=2 ml mls=5 mps+=<:> noswf nowb nows 
+se nu sc si sm sta sw=2 ts=2 vi= wic wmnu rtp+=$XDG_CONFIG_HOME/vim 
+"}}}
+
+"theme {{{1
+sy on
+
+function! GetCurrentBufPos()
+    let l:bufs = filter(range(1, bufnr('$')), 'buflisted(v:val)')
+    let l:total = len(l:bufs)
+    if l:total == 0
+        return ''
+    endif
+    let l:idx = index(l:bufs, bufnr('%')) + 1
+    return l:idx . '/' . l:total
+endfunction
+se stl=%F%m%r%h%w\ %=[%{&fenc}/%{&ff}/%Y]\ [C:%v/%{col('$')-1},L:%l/%L]\ [Buf:%{GetCurrentBufPos()}]
+
+function! MyCustomHighlights()
+  hi Normal       ctermbg=NONE guibg=NONE
+  hi NonText      ctermbg=NONE guibg=NONE
+  hi CursorLine   cterm=NONE ctermbg=17  ctermfg=NONE
+  hi CursorLineNr cterm=NONE ctermbg=17  ctermfg=15
+  hi StatusLine   cterm=NONE ctermbg=24  ctermfg=15
+  hi StatusLineNC cterm=NONE ctermbg=233 ctermfg=244
+  hi VertSplit    cterm=NONE ctermbg=233 ctermfg=233
+  hi TabLineSel   cterm=NONE ctermbg=60  ctermfg=15
+  hi TabLine      cterm=NONE ctermbg=236 ctermfg=244
+  hi TabLineFill  cterm=NONE ctermbg=NONE ctermfg=236
+  hi EndOfBuffer  cterm=NONE ctermbg=NONE ctermfg=242
+  hi LineNr       cterm=NONE ctermbg=NONE ctermfg=244
+  hi Search       cterm=NONE ctermbg=220 ctermfg=16  guibg=#FFD700 guifg=#000000
+  hi IncSearch    cterm=NONE ctermbg=208 ctermfg=16  guibg=#FFA500 guifg=#000000
+endfunction
+augroup CustomColors
+  autocmd!
+  autocmd ColorScheme * call MyCustomHighlights()
+augroup END
+
+colo desert
+"}}}
+
+"some quick action {{{1
+let mapleader = ","
+no <leader>dl :kee keepj keepp %g/^\s*$/d<CR>
+no <leader>qa :qa!<CR>
+no <Leader>ad GO# <C-R>=strftime('%Y-%m-%d %H:%M:%S')<CR> 
+no <Leader>am Go# vim: fdm=marker ai si ts=2 sw=2 ft= :<ESC>F=a
+ru! ftplugin/man.vim
+let g:ft_man_open_mode = 'tab'
+no <Leader>K :Man <C-R><C-W><CR>
+"}}}
+
+"disable stupid keybind {{{
+no s <Nop>
+no q <Nop>
+no Q <Nop>
+no gQ <Nop>
+no gh <Nop>
+no gH <Nop>
+no g<C-H> <Nop>
+no R <Nop>
+no gR <Nop>
+ino <INSERT> <Nop>
+vn <C-G> <Nop>
+cno <C-F> <Right>
+cno <C-B> <Left>
+no <C-a> <Nop>
+no <C-x> <Nop>
+no <C-z> <Nop>
+no <C-c> <Nop>
+ino <C-c> <Nop>
+"}}}
+
+"use vim as batcat {{{1
+function! GetGreedyFitCount(bufs, start_idx)
+  let l:total_bufs = len(a:bufs)
+  if l:total_bufs == 0 | return 1 | endif
+  let l:screen_height = &lines - &cmdheight - (&showtabline > 0 ? 1 : 0)
+  let l:remaining_height = l:screen_height
+  let l:fit_count = 0
+  let l:status_height = (&laststatus > 0) ? 1 : 0
+  for l:i in range(a:start_idx, l:total_bufs - 1)
+    let l:buf = a:bufs[l:i]
+    if !bufloaded(l:buf)
+      call bufload(l:buf)
+    endif
+    let l:lines = len(getbufline(l:buf, 1, '$'))
+    let l:needed = l:lines + l:status_height
+    if l:needed > l:remaining_height && l:fit_count > 0
+      break
+    endif
+    let l:remaining_height -= l:needed
+    let l:fit_count += 1
+  endfor
+  return max([l:fit_count, 1])
+endfunction
+
+function! AutoFitGreedyHorizontal()
+  let l:bufs = filter(range(1, bufnr('$')), 'buflisted(v:val)')
+  let l:total_bufs = len(l:bufs)
+  if l:total_bufs == 0 | return | endif
+  set noequalalways
+  set winminheight=1
+  1wincmd w
+  let l:curr_idx = index(l:bufs, bufnr('%'))
+  if l:curr_idx == -1 | let l:curr_idx = 0 | endif
+  let l:fit_count = GetGreedyFitCount(l:bufs, l:curr_idx)
+  if winnr('$') > 1
+    only
+  endif
+  for l:i in range(1, l:fit_count)
+    if l:i > 1
+      belowright split
+    endif
+    let l:target_buf = l:bufs[l:curr_idx + l:i - 1]
+    execute 'buffer ' . l:target_buf
+  endfor
+  for l:i in range(1, l:fit_count)
+    execute l:i . 'wincmd w'
+    execute 'resize ' . line('$')
+  endfor
+  1wincmd w
+endfunction
+
+function! BatchRotateGreedy(direction)
+  let l:bufs = filter(range(1, bufnr('$')), 'buflisted(v:val)')
+  let l:total_bufs = len(l:bufs)
+  if l:total_bufs == 0 | return | endif
+  1wincmd w
+  let l:curr_idx = index(l:bufs, bufnr('%'))
+  if l:curr_idx == -1 | let l:curr_idx = 0 | endif
+  let l:curr_count = GetGreedyFitCount(l:bufs, l:curr_idx)
+  if a:direction ==# 'next'
+    let l:new_start = l:curr_idx + l:curr_count
+    if l:new_start >= l:total_bufs
+      return
+    endif
+  else
+    if l:curr_idx == 0
+      return
+    endif
+    let l:new_start = max([0, l:curr_idx - 1])
+    for l:check_idx in range(l:curr_idx - 1, 0, -1)
+      if GetGreedyFitCount(l:bufs, l:check_idx) + l:check_idx >= l:curr_idx
+        let l:new_start = l:check_idx
+      else
+        break
+      endif
+    endfor
+  endif
+  execute 'buffer ' . l:bufs[l:new_start]
+  call AutoFitGreedyHorizontal()
+endfunction
+
+if get(g:, 'is_vcat_mode', 0)
+  augroup AutoFitGreedyGroup
+    autocmd!
+    autocmd VimEnter * nested se list lcs=extends:➜ nocul nowrap | hi! link StatusLineNC StatusLine | call AutoFitGreedyHorizontal()
+  augroup END
+  no <silent> <leader>bn :call BatchRotateGreedy('next')<CR>
+  no <silent> <leader>bp :call BatchRotateGreedy('prev')<CR>
+endif
+"}}}
+
+
+" 2026-07-31 23:36:49 add vim as batcat
+" vim: fdm=marker ai si ts=2 sw=2 ft=vim :
