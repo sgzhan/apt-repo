@@ -182,7 +182,7 @@ jobs:
           retention-days: 7
 
   build-cli-tools:
-    name: Package eza, fzf, fastfetch (amd64 & arm64)
+    name: Package CLI tools (amd64 & arm64)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -193,7 +193,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y dpkg-dev curl tar gzip
 
-      - name: Package eza, fzf, fastfetch for amd64 and arm64
+      - name: Package eza, fzf, fastfetch and 13 CLI extras for amd64 and arm64
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EZA_REF: ${{ inputs.eza_ref }}
@@ -206,15 +206,13 @@ jobs:
           bash scripts/build-fzf.sh arm64
           bash scripts/build-fastfetch.sh amd64
           bash scripts/build-fastfetch.sh arm64
+          bash scripts/build-cli-extras.sh
 
       - name: Upload CLI tool .debs
         uses: actions/upload-artifact@v4
         with:
           name: debs-cli-tools
-          path: |
-            build/debs/eza_*.deb
-            build/debs/fzf_*.deb
-            build/debs/fastfetch_*.deb
+          path: build/debs/*.deb
           retention-days: 7
 
   build-my-env:

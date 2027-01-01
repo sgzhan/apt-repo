@@ -153,9 +153,8 @@ sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch my-env
     <li><code>kitty</code> — GPU 加速终端模拟器（<a href="https://github.com/kovidgoyal/kitty">kovidgoyal/kitty</a>）</li>
     <li><code>ghostty</code> — 原生 GPU 加速终端模拟器（<a href="https://github.com/ghostty-org/ghostty">ghostty-org/ghostty</a>，Debian Trixie 构建）</li>
     <li><code>linux-3-finger-drag</code> — 类 macOS 触控板三指拖拽守护进程（<a href="https://github.com/lmr97/linux-3-finger-drag">lmr97/linux-3-finger-drag</a>）</li>
-    <li><code>eza</code> — 现代化的 <code>ls</code> 替代工具（<a href="https://github.com/eza-community/eza">eza-community/eza</a>）</li>
-    <li><code>fzf</code> — 命令行模糊搜索工具（<a href="https://github.com/junegunn/fzf">junegunn/fzf</a>）</li>
-    <li><code>fastfetch</code> — 高性能系统信息展示工具（<a href="https://github.com/fastfetch-cli/fastfetch">fastfetch-cli/fastfetch</a>）</li>
+    <li><code>eza</code> / <code>fzf</code> / <code>fastfetch</code> / <code>fd</code> / <code>bat</code> / <code>ripgrep</code> / <code>zoxide</code> / <code>git-delta</code> — 现代终端 CLI 工具集</li>
+    <li><code>doggo</code> / <code>yq</code> / <code>jq</code> / <code>duf</code> / <code>dust</code> / <code>lazydocker</code> / <code>lazygit</code> / <code>btop</code> — 运维与开发排障工具集</li>
     <li><code>my-env</code> — 个人 <code>/etc/my/{bashrc,tmux.conf,vimrc}</code> 与 <code>/etc/profile.d/zz_my.sh</code> 配置包（<code>all</code>）</li>
     <li><code>harden-systemd</code> — 通用加固 systemd 模板 <code>harden@.service</code>（<code>all</code>）</li>
     <li><code>nginx</code> — 自包含 mainline Nginx（静态链接 OpenSSL 3.5 HTTP/3 + PCRE2 + zlib，内置自定义配置与 <code>harden@nginx</code>）</li>

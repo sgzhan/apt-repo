@@ -11,6 +11,7 @@
 | `eza` | [eza-community/eza](https://github.com/eza-community/eza) | 封装官方 Release 二进制 + man 手册 + bash/zsh/fish 补全 | `amd64`, `arm64` |
 | `fzf` | [junegunn/fzf](https://github.com/junegunn/fzf) | 封装官方 Release 静态二进制 | `amd64`, `arm64` |
 | `fastfetch` | [fastfetch-cli/fastfetch](https://github.com/fastfetch-cli/fastfetch) | 自动同步官方 Release `.deb` 包 | `amd64`, `arm64` |
+| `doggo` / `fd` / `bat` / `ripgrep` / `zoxide` / `git-delta` / `yq` / `jq` / `duf` / `dust` / `lazydocker` / `lazygit` / `btop` | 各自官方 GitHub Releases | 统一由 `scripts/build-cli-extras.sh` 拉取最新静态版/官方 `.deb` 封装 | `amd64`, `arm64` |
 | `my-env` | 本仓库 `packages/my-env/` | 打包 `/etc/my/{bashrc,tmux.conf,vimrc}` 与 `/etc/profile.d/zz_my.sh`，每次修改推送自动递增版本 | `all`（同时出现在 `amd64` / `arm64`） |
 | `harden-systemd` | 本仓库 `packages/harden-systemd/` | 通用加固模板 `/usr/lib/systemd/system/harden@.service` | `all` |
 | `nginx` | [nginx/nginx](https://github.com/nginx/nginx) | Debian 12 容器内静态链接 OpenSSL 3.5 (HTTP/3) + PCRE2 + zlib，内置自定义 `nginx.conf`/`proxy_params`/`harden@nginx` | `amd64`, `arm64` |
