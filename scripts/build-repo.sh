@@ -157,6 +157,10 @@ sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch my-env
     <li><code>fzf</code> — 命令行模糊搜索工具（<a href="https://github.com/junegunn/fzf">junegunn/fzf</a>）</li>
     <li><code>fastfetch</code> — 高性能系统信息展示工具（<a href="https://github.com/fastfetch-cli/fastfetch">fastfetch-cli/fastfetch</a>）</li>
     <li><code>my-env</code> — 个人 <code>/etc/my/{bashrc,tmux.conf,vimrc}</code> 与 <code>/etc/profile.d/zz_my.sh</code> 配置包（<code>all</code>）</li>
+    <li><code>harden-systemd</code> — 通用加固 systemd 模板 <code>harden@.service</code>（<code>all</code>）</li>
+    <li><code>nginx</code> — 自包含 mainline Nginx（静态链接 OpenSSL 3.5 HTTP/3 + PCRE2 + zlib，内置自定义配置与 <code>harden@nginx</code>）</li>
+    <li><code>haproxy</code> — 自包含 HAProxy（静态链接 OpenSSL 3.5 + PCRE2 + zlib，内置 <code>harden@haproxy</code>）</li>
+    <li><code>xray</code> / <code>ddnsgo</code> / <code>agh</code> / <code>rtp2httpd</code> — 内置 <code>harden@*.service.d</code> 加固配置与自动重启</li>
   </ul>
 
   <h2>仓库文件</h2>

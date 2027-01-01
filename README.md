@@ -12,6 +12,13 @@
 | `fzf` | [junegunn/fzf](https://github.com/junegunn/fzf) | 封装官方 Release 静态二进制 | `amd64`, `arm64` |
 | `fastfetch` | [fastfetch-cli/fastfetch](https://github.com/fastfetch-cli/fastfetch) | 自动同步官方 Release `.deb` 包 | `amd64`, `arm64` |
 | `my-env` | 本仓库 `packages/my-env/` | 打包 `/etc/my/{bashrc,tmux.conf,vimrc}` 与 `/etc/profile.d/zz_my.sh`，每次修改推送自动递增版本 | `all`（同时出现在 `amd64` / `arm64`） |
+| `harden-systemd` | 本仓库 `packages/harden-systemd/` | 通用加固模板 `/usr/lib/systemd/system/harden@.service` | `all` |
+| `nginx` | [nginx/nginx](https://github.com/nginx/nginx) | Debian 12 容器内静态链接 OpenSSL 3.5 (HTTP/3) + PCRE2 + zlib，内置自定义 `nginx.conf`/`proxy_params`/`harden@nginx` | `amd64`, `arm64` |
+| `haproxy` | [haproxy/haproxy](https://github.com/haproxy/haproxy) | Debian 12 容器内静态链接 OpenSSL 3.5 + PCRE2 + zlib，内置 `harden@haproxy` | `amd64`, `arm64` |
+| `xray` | [XTLS/Xray-core](https://github.com/XTLS/Xray-core) | 封装官方二进制 + `harden@xray.service.d/xray.conf` | `amd64`, `arm64` |
+| `ddnsgo` | [jeessy2/ddns-go](https://github.com/jeessy2/ddns-go) | 封装官方二进制（`/usr/bin/ddnsgo`）+ `harden@ddnsgo.service.d/ddnsgo.conf` | `amd64`, `arm64` |
+| `agh` | [AdGuardTeam/AdGuardHome](https://github.com/AdGuardTeam/AdGuardHome) | 封装官方二进制（`/usr/bin/agh`）+ `harden@agh.service.d/agh.conf` | `amd64`, `arm64` |
+| `rtp2httpd` | [stackia/rtp2httpd](https://github.com/stackia/rtp2httpd) | 封装官方静态二进制 + `harden@rtp2httpd.service.d/rtp2httpd.conf` | `amd64`, `arm64` |
 
 > **提示**：工作流使用了 GitHub 免费向**公开仓库（Public Repository）**提供的原生 ARM64 Runner（`ubuntu-24.04-arm`）。如果你的仓库设为私有（Private），GitHub 免费套餐不包含 `ubuntu-24.04-arm`，需要将仓库设为公开或改回交叉编译。
 
