@@ -24,6 +24,14 @@ on:
         description: "lmr97/linux-3-finger-drag tag or branch (empty = latest)"
         required: false
         default: ""
+      ghostty_ref:
+        description: "mkasberg/ghostty-ubuntu release tag (empty = latest release)"
+        required: false
+        default: ""
+      ghostty_distro:
+        description: "Ghostty target Debian/Ubuntu distro suffix (default: trixie)"
+        required: false
+        default: "trixie"
 
 permissions:
   contents: read
@@ -132,12 +140,41 @@ jobs:
           path: build/debs/kitty_*.deb
           retention-days: 7
 
+  build-ghostty:
+    name: Package ghostty (amd64 & arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev curl
+
+      - name: Fetch ghostty .deb for amd64 and arm64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHOSTTY_REF: ${{ inputs.ghostty_ref }}
+          GHOSTTY_DISTRO: ${{ inputs.ghostty_distro || 'trixie' }}
+        run: |
+          bash scripts/build-ghostty.sh amd64
+          bash scripts/build-ghostty.sh arm64
+
+      - name: Upload ghostty .debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-ghostty
+          path: build/debs/ghostty_*.deb
+          retention-days: 7
+
   publish-apt-repo:
     name: Generate APT repo & Deploy to GitHub Pages
     needs:
       - build-keyd
       - build-linux-3-finger-drag
       - build-kitty
+      - build-ghostty
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
