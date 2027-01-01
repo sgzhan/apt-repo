@@ -1,0 +1,10 @@
+# Configuration for /usr/bin/upgrade_china_domains
+# Per-host fallback DoH / sdns:// upstreams should be placed in /etc/agh/upstreams.list
+# (one upstream per line; blank lines and # comments are ignored).
+
+# CN_DNS="223.5.5.5"
+# OUT_FILE="/etc/agh/accelerated-domains.china.conf"
+# UPSTREAMS_FILE="/etc/agh/upstreams.list"
+# AGH_SERVICE="harden@agh.service"
+# MIN_LINES="10000"
+# CURL_MAX_TIME="60"

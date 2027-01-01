@@ -1,0 +1,8 @@
+[Unit]
+Description=Update China IP direct sets for nftables
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/upgrade_china_iplist

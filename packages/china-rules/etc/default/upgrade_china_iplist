@@ -1,0 +1,10 @@
+# Configuration for /usr/bin/upgrade_china_iplist
+# Uncomment and edit values to override defaults.
+
+# NFT_TABLE="inet firewall"
+# SET_V4="v2ray_dst_direct_v4"
+# SET_V6="v2ray_dst_direct_v6"
+# NFT_DIR="/etc/nftables.conf.d"
+# NFT_CONF="/etc/nftables.conf"
+# CN_IP_URL="https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/cn.txt"
+# CURL_MAX_TIME="60"

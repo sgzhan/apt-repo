@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily update of China IP direct sets for nftables
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

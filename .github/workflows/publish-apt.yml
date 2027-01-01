@@ -248,11 +248,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y dpkg-dev curl tar gzip unzip
 
-      - name: Build harden-systemd and hardened service packages
+      - name: Build harden-systemd, china-rules, and hardened service packages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash scripts/build-harden-systemd.sh
+          bash scripts/build-china-rules.sh
           for arch in amd64 arm64; do
             bash scripts/build-xray.sh "$arch"
             bash scripts/build-ddnsgo.sh "$arch"
@@ -266,6 +267,7 @@ jobs:
           name: debs-harden-services
           path: |
             build/debs/harden-systemd_*.deb
+            build/debs/china-rules_*.deb
             build/debs/xray_*.deb
             build/debs/ddnsgo_*.deb
             build/debs/agh_*.deb

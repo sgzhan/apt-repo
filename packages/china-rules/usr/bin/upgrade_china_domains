@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Default settings (override in /etc/default/upgrade_china_domains)
+CN_DNS="223.5.5.5"
+OUT_FILE="/etc/agh/accelerated-domains.china.conf"
+UPSTREAMS_FILE="/etc/agh/upstreams.list"
+AGH_SERVICE="harden@agh.service"
+MIN_LINES="10000"
+CURL_MAX_TIME="60"
+DOMAIN_URLS=(
+    "https://raw.giteeusercontent.com/felixonmars/dnsmasq-china-list/raw/master/accelerated-domains.china.conf"
+    "https://raw.giteeusercontent.com/felixonmars/dnsmasq-china-list/raw/master/apple.china.conf"
+)
+
+if [ -r /etc/default/upgrade_china_domains ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/upgrade_china_domains
+fi
+
+TMP="$(mktemp /tmp/agh_china_domains.XXXXXX)"
+trap 'rm -f "${TMP}"' EXIT
+
+TS="$(date '+%A %Y-%m-%d %H:%M:%S')"
+RAW="$(curl -sfL --max-time "${CURL_MAX_TIME}" "${DOMAIN_URLS[@]}")"
+[ -n "${RAW}" ]
+
+printf '%s\n' "${RAW}" | awk -F'/' -v ts="${TS}" -v dns="${CN_DNS}" '
+    BEGIN {
+        print "# " ts
+    }
+    NF >= 2 && $2 != "" {
+        print "[/" $2 "/]" dns
+    }
+    END {
+        print "[/cn/]" dns
+    }
+' > "${TMP}"
+
+if [ -r "${UPSTREAMS_FILE}" ]; then
+    awk 'NF && $1 !~ /^#/' "${UPSTREAMS_FILE}" >> "${TMP}"
+fi
+
+LINE_COUNT="$(wc -l < "${TMP}")"
+if [ "${LINE_COUNT}" -lt "${MIN_LINES}" ]; then
+    echo "ERROR: generated ${LINE_COUNT} lines (< ${MIN_LINES}), aborting." >&2
+    exit 1
+fi
+
+mkdir -p "$(dirname "${OUT_FILE}")"
+install -m 0644 "${TMP}" "${OUT_FILE}"
+
+if [ -n "${AGH_SERVICE}" ] && [ -d /run/systemd/system ] && systemctl is-active -q "${AGH_SERVICE}"; then
+    systemctl reload "${AGH_SERVICE}"
+fi
+
+echo "upgrade_china_domains: updated ${OUT_FILE} (${LINE_COUNT} lines)"

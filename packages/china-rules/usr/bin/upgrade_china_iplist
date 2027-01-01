@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Default settings (override in /etc/default/upgrade_china_iplist)
+NFT_TABLE="inet firewall"
+SET_V4="v2ray_dst_direct_v4"
+SET_V6="v2ray_dst_direct_v6"
+NFT_DIR="/etc/nftables.conf.d"
+NFT_CONF="/etc/nftables.conf"
+CN_IP_URL="https://raw.githubusercontent.com/Loyalsoldier/geoip/release/text/cn.txt"
+CURL_MAX_TIME="60"
+
+if [ -r /etc/default/upgrade_china_iplist ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/upgrade_china_iplist
+fi
+
+if ! command -v nft >/dev/null 2>&1; then
+    echo "ERROR: nft command not found; install nftables first." >&2
+    exit 1
+fi
+
+if [ ! -d "${NFT_DIR}" ] || [ ! -f "${NFT_CONF}" ]; then
+    echo "ERROR: ${NFT_DIR} or ${NFT_CONF} not found." >&2
+    exit 1
+fi
+
+TMPDIR="$(mktemp -d /tmp/china-iplist.XXXXXX)"
+trap 'rm -rf "${TMPDIR}"' EXIT
+
+RAW_IP_DATA="$(curl -fsSL --max-time "${CURL_MAX_TIME}" "${CN_IP_URL}")"
+[ -n "${RAW_IP_DATA}" ]
+
+IP_DATA_V4="$(printf '%s\n' "${RAW_IP_DATA}" | grep -E '^[0-9][0-9./]*$' | paste -sd, -)"
+IP_DATA_V6="$(printf '%s\n' "${RAW_IP_DATA}" | grep ':' | paste -sd, -)"
+[ -n "${IP_DATA_V4}" ] && [ -n "${IP_DATA_V6}" ]
+
+TS="$(date '+%A %Y-%m-%d %H:%M:%S')"
+V4_FILE="${SET_V4}.nft"
+V6_FILE="${SET_V6}.nft"
+
+printf '#!/usr/sbin/nft -f\n# %s\nadd element %s %s { %s };\n' \
+    "${TS}" "${NFT_TABLE}" "${SET_V4}" "${IP_DATA_V4}" > "${TMPDIR}/${V4_FILE}"
+printf '#!/usr/sbin/nft -f\n# %s\nadd element %s %s { %s };\n' \
+    "${TS}" "${NFT_TABLE}" "${SET_V6}" "${IP_DATA_V6}" > "${TMPDIR}/${V6_FILE}"
+
+# Copy all other .nft files to validate the full ruleset before applying
+shopt -s nullglob
+for f in "${NFT_DIR}"/*.nft; do
+    base="$(basename "$f")"
+    if [ "${base}" != "${V4_FILE}" ] && [ "${base}" != "${V6_FILE}" ]; then
+        cp -a "$f" "${TMPDIR}/"
+    fi
+done
+shopt -u nullglob
+
+printf '#!/usr/sbin/nft -f\nflush ruleset;\ninclude "%s/*.nft"\n' "${TMPDIR}" > "${TMPDIR}/test.conf"
+nft -c -f "${TMPDIR}/test.conf"
+
+install -m 0644 "${TMPDIR}/${V4_FILE}" "${NFT_DIR}/${V4_FILE}"
+install -m 0644 "${TMPDIR}/${V6_FILE}" "${NFT_DIR}/${V6_FILE}"
+nft -f "${NFT_CONF}"
+echo "upgrade_china_iplist: updated ${V4_FILE} & ${V6_FILE} successfully"
