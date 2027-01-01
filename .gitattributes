@@ -1,8 +1,5 @@
-# Ensure shell scripts and Debian control files always use LF line endings
+# Ensure shell scripts, configs, and Debian control files always use LF line endings
 *.sh text eol=lf
 *.tmpl text eol=lf
 *.yml text eol=lf
-packages/l540x-wayland/** text eol=lf
-*.deb binary
-*.sha256 text eol=lf
-*.py text eol=lf
+packages/my-env/** text eol=lf
