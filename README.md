@@ -8,6 +8,9 @@
 | `linux-3-finger-drag` | [lmr97/linux-3-finger-drag](https://github.com/lmr97/linux-3-finger-drag) | 原生 Rust/Cargo 编译（`ubuntu-24.04` / `ubuntu-24.04-arm`） | `amd64`, `arm64` |
 | `kitty` | [kovidgoyal/kitty](https://github.com/kovidgoyal/kitty) | 基于官方自包含 Release 包（`.txz`）封装 `.deb`，跨发行版无 Python/HarfBuzz ABI 冲突 | `amd64`, `arm64` |
 | `ghostty` | [ghostty-org/ghostty](https://github.com/ghostty-org/ghostty) | 自动同步官方推荐社区源 [mkasberg/ghostty-ubuntu](https://github.com/mkasberg/ghostty-ubuntu) 的 Debian Trixie `.deb` | `amd64`, `arm64` |
+| `eza` | [eza-community/eza](https://github.com/eza-community/eza) | 封装官方 Release 二进制 + man 手册 + bash/zsh/fish 补全 | `amd64`, `arm64` |
+| `fzf` | [junegunn/fzf](https://github.com/junegunn/fzf) | 封装官方 Release 静态二进制 | `amd64`, `arm64` |
+| `fastfetch` | [fastfetch-cli/fastfetch](https://github.com/fastfetch-cli/fastfetch) | 自动同步官方 Release `.deb` 包 | `amd64`, `arm64` |
 
 > **提示**：工作流使用了 GitHub 免费向**公开仓库（Public Repository）**提供的原生 ARM64 Runner（`ubuntu-24.04-arm`）。如果你的仓库设为私有（Private），GitHub 免费套餐不包含 `ubuntu-24.04-arm`，需要将仓库设为公开或改回交叉编译。
 
@@ -21,6 +24,9 @@
 │   ├── build-linux-3-finger-drag.sh         # 拉取并编译打包 linux-3-finger-drag
 │   ├── build-kitty.sh                       # 拉取官方 release 并打包 kitty
 │   ├── build-ghostty.sh                     # 拉取 ghostty-ubuntu 最新 Debian Trixie .deb
+│   ├── build-eza.sh                         # 拉取并封装 eza（含 man 与 shell 补全）
+│   ├── build-fzf.sh                         # 拉取并封装 fzf
+│   ├── build-fastfetch.sh                   # 拉取官方 fastfetch .deb
 │   ├── build-repo.sh                        # 生成标准 APT 索引、GPG 签名与引导页
 │   └── generate-gpg-key.sh                  # 本地生成专用 GPG 密钥对
 ├── .gitattributes                           # 强制 LF 换行
@@ -82,7 +88,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/<repo
 
 # 3. 更新并安装
 sudo apt update
-sudo apt install keyd kitty ghostty linux-3-finger-drag
+sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch
 ```
 
 ### 安装后启用服务
