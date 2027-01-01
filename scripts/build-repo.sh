@@ -145,7 +145,7 @@ echo "deb [arch=\$(dpkg --print-architecture) signed-by=/usr/share/keyrings/${RE
 
 # 3. 更新索引并安装软件包
 sudo apt update
-sudo apt install keyd kitty ghostty linux-3-finger-drag</code></pre>
+sudo apt install keyd kitty ghostty linux-3-finger-drag eza fzf fastfetch</code></pre>
 
   <h2>包含的软件包</h2>
   <ul>
@@ -153,6 +153,9 @@ sudo apt install keyd kitty ghostty linux-3-finger-drag</code></pre>
     <li><code>kitty</code> — GPU 加速终端模拟器（<a href="https://github.com/kovidgoyal/kitty">kovidgoyal/kitty</a>）</li>
     <li><code>ghostty</code> — 原生 GPU 加速终端模拟器（<a href="https://github.com/ghostty-org/ghostty">ghostty-org/ghostty</a>，Debian Trixie 构建）</li>
     <li><code>linux-3-finger-drag</code> — 类 macOS 触控板三指拖拽守护进程（<a href="https://github.com/lmr97/linux-3-finger-drag">lmr97/linux-3-finger-drag</a>）</li>
+    <li><code>eza</code> — 现代化的 <code>ls</code> 替代工具（<a href="https://github.com/eza-community/eza">eza-community/eza</a>）</li>
+    <li><code>fzf</code> — 命令行模糊搜索工具（<a href="https://github.com/junegunn/fzf">junegunn/fzf</a>）</li>
+    <li><code>fastfetch</code> — 高性能系统信息展示工具（<a href="https://github.com/fastfetch-cli/fastfetch">fastfetch-cli/fastfetch</a>）</li>
   </ul>
 
   <h2>仓库文件</h2>
