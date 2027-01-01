@@ -32,6 +32,18 @@ on:
         description: "Ghostty target Debian/Ubuntu distro suffix (default: trixie)"
         required: false
         default: "trixie"
+      eza_ref:
+        description: "eza-community/eza release tag (empty = latest release)"
+        required: false
+        default: ""
+      fzf_ref:
+        description: "junegunn/fzf release tag (empty = latest release)"
+        required: false
+        default: ""
+      fastfetch_ref:
+        description: "fastfetch-cli/fastfetch release tag (empty = latest release)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -168,6 +180,42 @@ jobs:
           path: build/debs/ghostty_*.deb
           retention-days: 7
 
+  build-cli-tools:
+    name: Package eza, fzf, fastfetch (amd64 & arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev curl tar gzip
+
+      - name: Package eza, fzf, fastfetch for amd64 and arm64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EZA_REF: ${{ inputs.eza_ref }}
+          FZF_REF: ${{ inputs.fzf_ref }}
+          FASTFETCH_REF: ${{ inputs.fastfetch_ref }}
+        run: |
+          bash scripts/build-eza.sh amd64
+          bash scripts/build-eza.sh arm64
+          bash scripts/build-fzf.sh amd64
+          bash scripts/build-fzf.sh arm64
+          bash scripts/build-fastfetch.sh amd64
+          bash scripts/build-fastfetch.sh arm64
+
+      - name: Upload CLI tool .debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-cli-tools
+          path: |
+            build/debs/eza_*.deb
+            build/debs/fzf_*.deb
+            build/debs/fastfetch_*.deb
+          retention-days: 7
+
   publish-apt-repo:
     name: Generate APT repo & Deploy to GitHub Pages
     needs:
@@ -175,6 +223,7 @@ jobs:
       - build-linux-3-finger-drag
       - build-kitty
       - build-ghostty
+      - build-cli-tools
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
