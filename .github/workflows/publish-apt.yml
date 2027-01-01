@@ -8,6 +8,7 @@ on:
     branches:
       - main
     paths:
+      - "packages/**"
       - "scripts/**"
       - ".github/workflows/publish-apt.yml"
   workflow_dispatch:
@@ -216,6 +217,25 @@ jobs:
             build/debs/fastfetch_*.deb
           retention-days: 7
 
+  build-my-env:
+    name: Package my-env (all)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository (full history for versioning)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build my-env .deb
+        run: bash scripts/build-my-env.sh
+
+      - name: Upload my-env .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-my-env
+          path: build/debs/my-env_*.deb
+          retention-days: 7
+
   publish-apt-repo:
     name: Generate APT repo & Deploy to GitHub Pages
     needs:
@@ -224,6 +244,7 @@ jobs:
       - build-kitty
       - build-ghostty
       - build-cli-tools
+      - build-my-env
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
