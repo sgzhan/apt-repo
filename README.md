@@ -1,15 +1,13 @@
 # GitHub Actions + GitHub Pages 个人 APT 仓库
 
-本仓库使用 **GitHub Actions** 构建或收录下列软件包，生成 GPG 签名的 APT 索引（`dists/stable/main`），并通过 **GitHub Pages** 发布。
+本仓库使用 **GitHub Actions** 自动为 `amd64` 与 `arm64` 构建/打包以下 3 个软件的 `.deb` 包，生成符合现代 Debian/Ubuntu 规范的标准 GPG 签名 APT 仓库（`dists/stable/main`），并发布到 **GitHub Pages**：
 
 | 软件包 | 上游项目 | 构建方式 | 支持架构 |
 | --- | --- | --- | --- |
 | `keyd` | [rvaiya/keyd](https://github.com/rvaiya/keyd) | 原生 C 源码编译（`ubuntu-24.04` / `ubuntu-24.04-arm`） | `amd64`, `arm64` |
 | `linux-3-finger-drag` | [lmr97/linux-3-finger-drag](https://github.com/lmr97/linux-3-finger-drag) | 原生 Rust/Cargo 编译（`ubuntu-24.04` / `ubuntu-24.04-arm`） | `amd64`, `arm64` |
 | `kitty` | [kovidgoyal/kitty](https://github.com/kovidgoyal/kitty) | 基于官方自包含 Release 包（`.txz`）封装 `.deb`，跨发行版无 Python/HarfBuzz ABI 冲突 | `amd64`, `arm64` |
-| `l540x-wayland-session` | [华为擎云 L540x 独立 Wayland 会话](packages/l540x-wayland/) | 经 ARM64 实机离屏测试后按版本和 SHA256 收录 | `arm64` |
-
-**L540x 会话仅适用于已经部署驱动和应用环境的 Debian 12 ARM64 笔记本。** 包内没有华为驱动、固件或完整桌面，未将它加入通用安装命令。请先阅读[使用前提与更新说明](packages/l540x-wayland/)。
+| `ghostty` | [ghostty-org/ghostty](https://github.com/ghostty-org/ghostty) | 自动同步官方推荐社区源 [mkasberg/ghostty-ubuntu](https://github.com/mkasberg/ghostty-ubuntu) 的 Debian Trixie `.deb` | `amd64`, `arm64` |
 
 > **提示**：工作流使用了 GitHub 免费向**公开仓库（Public Repository）**提供的原生 ARM64 Runner（`ubuntu-24.04-arm`）。如果你的仓库设为私有（Private），GitHub 免费套餐不包含 `ubuntu-24.04-arm`，需要将仓库设为公开或改回交叉编译。
 
@@ -22,12 +20,9 @@
 │   ├── build-keyd.sh                        # 拉取并编译打包 keyd
 │   ├── build-linux-3-finger-drag.sh         # 拉取并编译打包 linux-3-finger-drag
 │   ├── build-kitty.sh                       # 拉取官方 release 并打包 kitty
+│   ├── build-ghostty.sh                     # 拉取 ghostty-ubuntu 最新 Debian Trixie .deb
 │   ├── build-repo.sh                        # 生成标准 APT 索引、GPG 签名与引导页
-│   ├── l540x-wayland.sha256                 # L540x 已验证版本和发行摘要
-│   ├── check-l540x-wayland.sh               # 从独立 APT 目录回读线上 ARM64 发行包
-│   ├── stage-l540x-wayland.py               # 校验安装包并准备对应源码
 │   └── generate-gpg-key.sh                  # 本地生成专用 GPG 密钥对
-├── packages/l540x-wayland/                  # L540x 源文件、使用说明与已验证的包
 ├── .gitattributes                           # 强制 LF 换行
 └── .gitignore                               # 忽略构建产物与私钥
 ```
@@ -70,7 +65,7 @@ git remote add origin https://github.com/<你的用户名>/<你的仓库名>.git
 git push -u origin main
 ```
 
-每周一 UTC 03:00 自动同步前三个软件包的上游版本并重新构建。也可以在 **Actions → Build & Publish APT Repository → Run workflow** 手动指定这三个包的上游版本。L540x 会话仅收录发行清单指定的已验证 ARM64 安装包。
+之后每周一 UTC 03:00 会自动同步上游最新版本重新构建，你也可以随时在 **Actions → Build & Publish APT Repository → Run workflow** 手动触发（并可指定任意软件的 Tag/分支）。
 
 ---
 
@@ -87,7 +82,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/<repo
 
 # 3. 更新并安装
 sudo apt update
-sudo apt install keyd kitty linux-3-finger-drag
+sudo apt install keyd kitty ghostty linux-3-finger-drag
 ```
 
 ### 安装后启用服务
