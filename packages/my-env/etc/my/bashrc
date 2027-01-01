@@ -1,0 +1,155 @@
+#!/bin/bash
+
+# GLOBAL ENV {{{1
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+export LC_CTYPE=en_US.UTF-8
+
+unset HISTFILE
+export LESSHISTFILE=/dev/null
+export PYTHON_HISTORY=/dev/null
+export SQLITE_HISTORY=/dev/null
+export PSQL_HISTORY=/dev/null
+export MYSQL_HISTFILE=/dev/null
+export HTOPRC=/dev/null
+
+export XDG_CONFIG_HOME="${HOME}/.config"
+export XDG_CACHE_HOME="${HOME}/.cache"
+export XDG_DATA_HOME="${HOME}/.local/share"
+
+export GNUPGHOME="${XDG_CONFIG_HOME}/gnupg"
+#}}}
+
+# if not interactive {{{1
+case $- in
+  *i*) ;;
+    *) return;;
+esac
+#}}}
+
+# path manpath {{{1
+unset PATH
+path_prepend() {
+  if [[ -d "$1" ]] && [[ ":$PATH:" != *":$1:"* ]]; then
+      PATH="$1${PATH:+:$PATH}"
+  fi
+}
+path_prepend /sbin
+path_prepend /bin
+path_prepend /usr/sbin
+path_prepend /usr/bin
+path_prepend /usr/local/sbin
+path_prepend /usr/local/bin
+path_prepend /opt/homebrew/sbin
+path_prepend /opt/homebrew/bin
+path_prepend /opt/homebrew/opt/gnu-sed/libexec/gnubin
+path_prepend /opt/homebrew/opt/gawk/libexec/gnubin
+path_prepend /opt/homebrew/opt/findutils/libexec/gnubin
+path_prepend /opt/homebrew/opt/coreutils/libexec/gnubin
+path_prepend /opt/homebrew/opt/curl/bin
+path_prepend ~/.local/bin
+PATH=${PATH%:}
+export PATH
+
+if command -v manpath &> /dev/null; then
+  unset MANPATH; MANPATH="$(manpath)"
+  MANPATH="${MANPATH//\/usr\/share\/man:}"
+  MANPATH="${MANPATH//:\/usr\/share\/man}"
+  export MANPATH="$MANPATH:/usr/share/man"
+fi
+
+# brew bash completion
+[[ -r "/opt/homebrew/etc/profile.d/bash_completion.sh" ]] && . "/opt/homebrew/etc/profile.d/bash_completion.sh"
+
+#}}}
+
+# vim as editor and manpager and cat {{{1
+if command -v vim &> /dev/null && [[ -f /etc/my/vimrc ]]; then
+  export EDITOR=vim
+  export VISUAL=$EDITOR
+  export VIMINIT='sil! let g:skip_defaults_vim=1 | set nocp | source /etc/my/vimrc'
+  export MANPAGER="vim -M +MANPAGER -c 'no q ZQ!' -"
+  alias vcat='vim --cmd "let g:is_vcat_mode=1" -M -R'
+fi
+#}}}
+
+# inputrc {{{1
+bind 'set bell-style none'
+bind 'set colored-completion-prefix on'
+bind 'set colored-stats on'
+bind 'set completion-ignore-case on'
+bind 'set completion-map-case on'
+bind 'set mark-symlinked-directories on'
+bind 'set show-all-if-ambiguous on'
+bind 'set show-all-if-unmodified on'
+bind 'set visible-stats on'
+#}}}
+
+# bash opts {{{1
+HISTSIZE=200
+HISTTIMEFORMAT='[%F %T] '
+shopt -s cdspell checkhash checkwinsize nocaseglob 
+[[ $BASH_VERSINFO -ge 4 ]] && shopt -s dirspell globstar
+PROMPT_COMMAND=()
+__prompt_hook() {
+  local title="${HOSTNAME%%.*}"
+  [[ -n "$SSH_CONNECTION" || -f /run/systemd/container ]] && title="🌐 $title "
+
+  printf '\e]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$PWD"
+  printf '\e]0;%s\a' "$title"
+}
+PROMPT_COMMAND+=(__prompt_hook)
+
+trap '
+  title="${HOSTNAME%%.*}"
+  [[ -n "$SSH_CONNECTION" || -f /run/systemd/container ]] && title="🌐 $title "
+  printf "\033]0;%s: %s\033\\" "$title" "${BASH_COMMAND%% *}"
+' DEBUG
+#}}}
+
+# great alias {{{1
+[[ -x "$(command -v eza)" ]] && alias ls='eza -hoOgUmM --time-style="+%y/%m/%d %H:%M"'
+[[ -x "$(command -v tmux)" && -f /etc/my/tmux.conf ]] && alias tmux='tmux -2u -f /etc/my/tmux.conf'
+[[ -x "$(command -v wget)" ]] && alias wget='wget --no-hsts'
+[[ -x "$(command -v grep)" ]] && alias grep='grep --color=auto'
+[[ -x "$(command -v date)" ]] && alias date="date '+%A %Y-%m-%d %H:%M:%S'"
+[[ -x "$(command -v sudo)" ]] && alias sudo='sudo '
+#}}}
+
+# PS1 {{{1
+C_RESET='\[\033[0m\]'
+SEG=""
+TEXT_FG_NUM=254
+
+STYLE_ICON="🐧"
+COLOR=160
+HOST_BG_NUM=88; 
+
+#[[ $USER == sgzhan ]] && { STYLE_ICON="💻"; COLOR=39;  HOST_BG_NUM=24; }
+[[ $USER == sgzhan || -n ${WSL_DISTRO_NAME:-} ]] && { STYLE_ICON="💻"; COLOR=39; HOST_BG_NUM=24; }
+#[[ -f /run/systemd/container ]] && { STYLE_ICON="🐳"; COLOR=127; HOST_BG_NUM=60; }
+[[ -f /run/systemd/container ]] && { STYLE_ICON="🐳"; COLOR=127; HOST_BG_NUM=60; }
+
+BG_ICON="\[\033[48;5;${COLOR}m\]"
+FG_ICON="\[\033[38;5;${COLOR}m\]"
+BG_HOST="\[\033[48;5;${HOST_BG_NUM};38;5;${TEXT_FG_NUM};1m\]"
+FG_HOST="\[\033[38;5;${HOST_BG_NUM}m\]"
+BG_DIR='\[\033[48;5;238;38;5;220;1m\]'
+FG_DIR='\[\033[38;5;238m\]'
+
+PS1="${BG_ICON} ${STYLE_ICON} ${FG_ICON}\[\033[48;5;${HOST_BG_NUM}m\]${SEG}${BG_HOST} \u ${FG_HOST}\[\033[48;5;238m\]${SEG}${BG_DIR} \w ${C_RESET}${FG_DIR}${SEG}${C_RESET} "
+# }}}
+
+# gpg{{{1
+if command -v gpg-agent &>/dev/null && [[ -d $GNUPGHOME ]] ; then
+  unset SSH_AGENT_PID
+  if [[ "${gnupg_SSH_AUTH_SOCK_by:-0}" -ne $$ ]]; then
+    export SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-socket)"
+  fi
+  export GPG_TTY=$(tty)
+  gpg-connect-agent updatestartuptty /bye >/dev/null
+fi
+#}}}
+
+
+# vim: fdm=marker ai si ts=2 sw=2 ft=sh :
